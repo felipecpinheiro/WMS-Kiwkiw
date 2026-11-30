@@ -24,9 +24,80 @@ Este projeto está em fase de testes ativos com pessoas reais. Qualquer mudança
 
 ---
 
+## Mudanças Recentes — 30/11/2026 — Cobrança por SKU cadastrado acima da franquia
+
+**Commit `f732b6e2`, push na `main` em 30/11/2026.** Mesma ideia do recebimento de carga. **Sem tabela nova**; colunas
+`franquia_skus` e `valor_sku_adicional` (`billing_seller_params` e `billing_monthly_closings`) e
+`n_skus`, `t_skus` (nullable, só no fechamento), com migração idempotente.
+
+**Regras decididas com o dono do sistema:**
+
+| Ponto | Regra |
+|---|---|
+| O que conta | Produto **ativo** e **não descontinuado**, com ou sem saldo; **insumo conta**. Kit não é produto |
+| Cálculo | `max(0, qtd − franquia) × valor`. Por seller. Valor 0 = sem cobrança |
+| Quando | Mês aberto usa o número **de agora** (não há histórico); fechar congela; **reabrir reconta** |
+| Início | `SKU_CHARGE_START = "2026-11"`. Meses anteriores não cobram, mesmo em aberto |
+| Fatura | Linha própria no total, **fora** dos subtotais B2C/B2B |
+| Sem movimento | Seller **ativo** com adicional > 0 entra no Consolidado com a **fatura completa** (mínimo, seguro, armazenagem e SKUs) |
+| Equipe | Grupo "SKUs cadastrados" no Faturamento e na aba Comercial; coluna "SKUs" no Consolidado (tela e Excel); aba **SKUs** (`GET /billing/skus/{mes}`) |
+| Seller | Franquia e valor nos "Parâmetros do mês"; quantidade e adicional **só com o mês fechado** (em aberto o total dele sai sem o adicional). Não edita |
+| Tela Sellers | Colunas **SKUs** e **Estoque** passam a ignorar descontinuados |
+
+Código: `count_billable_skus()` e `skus_charge()` em `billing_calc.py` — **fonte única** da
+contagem (Faturamento e coluna SKUs usam a mesma).
+
+### Armadilhas
+
+| Situação | Armadilha | Como evitar |
+|---|---|---|
+| Tela aberta antes do deploy salvando parâmetros | Mandaria o PUT sem os campos novos e zeraria a regra | Os dois campos são `Optional` no schema e `_apply_params` ignora ausentes. `PARAM_FIELDS` tem **23** campos |
+| Fechamento sem a cobrança (anterior à regra) | `n_skus` NULL ≠ zero SKUs | `skus_aplica` no payload; a aba mostra "—". Um novembro já fechado só cobra se reaberto |
+| Contar SKU em outra tela | Divergir do que é cobrado | Usar `count_billable_skus()` |
+| Linha nova na tabela do PDF | O estilo do TOTAL era preso à linha 6 (com recebimentos, caía na linha errada) | Hoje usa índice `-1` |
+
+**Testes:** 93 verificações E2E novas em **SQLite e PostgreSQL**, migração a partir do código
+anterior (2º boot sem comando), as 147 do inbound; `tmp_test_billing_receipts.py` dá 44/2 **igual
+antes e depois** (as 2 são de antes de 12/11, quando o seller passou a ver os parâmetros).
+`tsc --noEmit` e `vite build` ok; conferência na tela com dados fictícios (admin e seller,
+computador e celular) e do PDF. Script novo **não versionado**.
+
+---
+
+## Mudanças Recentes — 27/11/2026 (2ª leva) — Consulta de NF finalizada para todos os cargos
+
+**Commit `9bf6090b`, push na `main` em 27/11/2026.** Tela publicada conferida no mesmo dia.
+**Só `Scanner.tsx`** — sem mudança no servidor ou no banco.
+
+| Ponto | Regra |
+|---|---|
+| Quem | Admin, gerente e operador (antes só o admin) |
+| Quais NFs | **Concluídas e interrompidas**, clicando na lista da bipagem. NF inativa continua sem clique |
+| O que mostra | O mesmo que o admin já via. **Sem** a caixa usada nem o motivo da interrupção (decisão do dono) |
+| Com outra NF aberta | **Não abre** a consulta: avisa para terminar a aberta (vale para o admin também) |
+| Leitura durante a consulta | O campo de leitura **continua na tela**; ler uma etiqueta fecha a consulta, **mesmo se a leitura falhar** (o erro aparece na tela de espera) |
+| Botão direito no produto | **Desativado na consulta, para todos** (antes dava acesso ao cadastro do produto) |
+| Fechar consulta | O cursor volta para o campo de leitura |
+
+### Armadilhas
+
+| Situação | Armadilha | Como evitar |
+|---|---|---|
+| Abrir a consulta com uma NF em bipagem | A consulta ficaria guardada e apareceria sozinha quando a NF aberta concluísse (achado por leitura de código no clique do admin) | Todo clique de consulta passa por `handleListConsult` |
+| Modo novo que esconda o campo de leitura | O leitor USB "digita" no vazio e a leitura se perde | Manter o campo montado |
+| Botão que some ao ser clicado | O foco sai do campo e o leitor para de funcionar | `closeAudit()` devolve o foco |
+| "O clique não funciona" logo depois de publicar | Aba aberta antes do deploy **continua na versão antiga** (aconteceu com o operador em 27/11) | Pedir **F5** antes de investigar o código |
+
+**Testes:** `tsc --noEmit` e `vite build` ok; conferência na tela com dados fictícios — operador
+(consulta de concluída e interrompida, leitura durante a consulta, avisos com NF aberta, saída
+bipada até concluir sem a consulta aparecer, aviso na entrada), gerente e admin (consulta abre, sem
+o menu de produto). **Não testado:** leitor físico.
+
+---
+
 ## Mudanças Recentes — 27/11/2026 — Filtros nos Manuseios e abertura da NF com um clique
 
-**Commit `d019dd55`, push na `main` em 27/11/2026.** O deploy em produção não foi conferido na hora.
+**Commit `d019dd55`, push na `main` em 27/11/2026.** Deploy (tela e servidor) conferido no mesmo dia.
 **Sem tabela, coluna, migração ou biblioteca nova.** Vale para **todos os cargos internos**.
 
 ### Filtros (`Handling.tsx`)
@@ -55,7 +126,7 @@ admin** conseguia clicar.
 
 | Ponto | Regra |
 |---|---|
-| Quem | Admin, gerente e operador. NF concluída/interrompida **não reabre**: para o admin o clique continua sendo a consulta somente leitura |
+| Quem | Admin, gerente e operador. NF concluída/interrompida **não reabre**: o clique é a consulta somente leitura (ver a seção da 2ª leva, acima) |
 | Com outra NF aberta | **Não troca** (vale para o admin também). Com algo bipado: concluir ou interromper; entrada: finalizar ou pausar; saída **sem nada bipado**: "Sair da Bipagem", que não interrompe |
 | Travas | As mesmas da leitura (transportadora, sem produto, descontinuado, inativa, inbound não recebido) e ainda recusa NF **cancelada** com a tela desatualizada |
 | Auditoria | Cada abertura grava `AuditLog` `Order` / **`OPEN_NF_CLICK`**. Sem confirmação na tela |
@@ -74,8 +145,9 @@ Com ele abre exatamente aquele pedido da sessão. Leitura pela chave/número sem
 
 **Testes:** 51 verificações novas e as 147 de `.claude/tmp_test_inbound.py`, verdes em **SQLite e
 PostgreSQL** (bancos descartáveis); o script das 51 **não está versionado**. `tsc --noEmit` e
-`vite build` ok; conferência na tela como operador, com dados fictícios. **Não conferido na tela:**
-admin e gerente, clique em NF de entrada, as outras duas ordenações e o leitor físico.
+`vite build` ok; conferência na tela com dados fictícios, como operador e depois (só o clique) como
+gerente e admin. **Não conferido na tela:** as outras duas ordenações e o leitor físico. O clique em
+NF de entrada foi conferido junto com a 2ª leva.
 
 ---
 

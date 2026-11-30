@@ -126,6 +126,9 @@ def invoice_pdf_bytes(p: dict) -> bytes:
     if "franquia_recebimentos" in pr:
         par_rows.append(["Franquia de recebimentos de carga", str(pr["franquia_recebimentos"]),
                          "Valor por recebimento acima", brl(pr.get("valor_recebimento"))])
+    if p.get("skus_aplica"):
+        par_rows.append(["Franquia de SKUs cadastrados", str(pr.get("franquia_skus") or 0),
+                         "Valor por SKU acima", brl(pr.get("valor_sku_adicional"))])
     el.append(Paragraph("Parâmetros do mês", h2))
     t = Table([[Paragraph(c, cell) for c in r] for r in par_rows],
               colWidths=[5.2 * cm, 3.4 * cm, 5.2 * cm, 3.4 * cm])
@@ -152,16 +155,21 @@ def invoice_pdf_bytes(p: dict) -> bytes:
     if _rc.get("adicional"):
         # linha propria: fora dos subtotais B2C/B2B, soma so no total geral
         fin_rows.append([f"Recebimentos de carga ({_rc.get('qtd')} no mês)", brl(_rc["adicional"]), "—"])
+    _sk = f.get("skus") or {}
+    if _sk.get("adicional"):
+        fin_rows.append([f"SKUs cadastrados acima da franquia ({_sk.get('qtd')} SKUs)",
+                         brl(_sk["adicional"]), "—"])
     fin_rows.append(["TOTAL GERAL", brl(f["total_geral"]), ""])
     ft = Table(fin_rows, colWidths=[8.0 * cm, 4.6 * cm, 4.6 * cm])
     ft.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), PURPLE),
         ("GRID", (0, 0), (-1, -1), 0.4, BORDER),
         ("ALIGN", (1, 0), (-1, -1), "RIGHT"),
-        ("FONTNAME", (0, 5), (-1, 6), "Helvetica-Bold"),
+        ("FONTNAME", (0, 5), (-1, 5), "Helvetica-Bold"),
+        ("FONTNAME", (0, -1), (-1, -1), "Helvetica-Bold"),
         ("BACKGROUND", (0, 5), (-1, 5), LIGHT),
-        ("BACKGROUND", (0, 6), (-1, 6), colors.HexColor("#ECE7FC")),
-        ("SPAN", (1, 6), (2, 6)),
+        ("BACKGROUND", (0, -1), (-1, -1), colors.HexColor("#ECE7FC")),
+        ("SPAN", (1, -1), (2, -1)),
         ("FONTSIZE", (0, 0), (-1, -1), 8.5),
     ]))
     el.append(ft)
@@ -286,7 +294,10 @@ def invoice_xlsx_bytes(p: dict) -> bytes:
     ] + ([
         ("Franquia de recebimentos de carga", pr.get("franquia_recebimentos") or 0),
         ("Valor por recebimento acima da franquia (R$)", pr.get("valor_recebimento") or 0),
-    ] if "franquia_recebimentos" in pr else []):
+    ] if "franquia_recebimentos" in pr else []) + ([
+        ("Franquia de SKUs cadastrados", pr.get("franquia_skus") or 0),
+        ("Valor por SKU acima da franquia (R$)", pr.get("valor_sku_adicional") or 0),
+    ] if p.get("skus_aplica") else []):
         ws.cell(r, 1, k)
         ws.cell(r, 2, v)
         r += 1
@@ -315,7 +326,9 @@ def invoice_xlsx_bytes(p: dict) -> bytes:
         ("Linhas avulsas", f["avulsos"], None),
         ("Subtotal", f["subtotal_b2c"], f["subtotal_b2b"]),
     ] + ([("Recebimentos de carga", f["recebimentos"]["adicional"], None)]
-         if (f.get("recebimentos") or {}).get("adicional") else []) + [
+         if (f.get("recebimentos") or {}).get("adicional") else []) + (
+        [(f"SKUs cadastrados acima da franquia ({f['skus'].get('qtd')} SKUs)", f["skus"]["adicional"], None)]
+        if (f.get("skus") or {}).get("adicional") else []) + [
         ("TOTAL GERAL", f["total_geral"], None),
     ]:
         ws.cell(r, 1, lbl)
@@ -388,7 +401,8 @@ def consolidated_xlsx_bytes(ref_month: str, rows: list[dict]) -> bytes:
     ws.cell(1, 1, f"Consolidado de faturamento — {_month_label(ref_month)}").font = Font(bold=True, size=13)
     # `rows` já vem agrupado por unidade (unidade A–Z, seller A–Z dentro).
     headers = ["Unidade", "Seller", "Ativo", "NFs", "B2C", "B2B", "Seguro",
-               "Armazenagem", "Avulsos", "Recebimentos", "Total", "Situação", "Pago", "Pago por", "Pago em"]
+               "Armazenagem", "Avulsos", "Recebimentos", "SKUs", "Total", "Situação", "Pago",
+               "Pago por", "Pago em"]
     for c, h in enumerate(headers, 1):
         cell = ws.cell(3, c, h)
         cell.fill = hdr_fill
@@ -407,22 +421,23 @@ def consolidated_xlsx_bytes(ref_month: str, rows: list[dict]) -> bytes:
         ws.cell(r, 8, row["armazenagem"])
         ws.cell(r, 9, row["avulsos"])
         ws.cell(r, 10, row.get("recebimentos") or 0.0)
-        ws.cell(r, 11, row["total"])
-        ws.cell(r, 12, row["status"])
-        ws.cell(r, 13, "Sim" if row.get("paid") else "Não")
-        ws.cell(r, 14, row.get("paid_by") or "")
+        ws.cell(r, 11, row.get("skus") or 0.0)
+        ws.cell(r, 12, row["total"])
+        ws.cell(r, 13, row["status"])
+        ws.cell(r, 14, "Sim" if row.get("paid") else "Não")
+        ws.cell(r, 15, row.get("paid_by") or "")
         pa = row.get("paid_at")
-        ws.cell(r, 15, f"{pa[8:10]}/{pa[5:7]}/{pa[0:4]}" if pa else "")
+        ws.cell(r, 16, f"{pa[8:10]}/{pa[5:7]}/{pa[0:4]}" if pa else "")
         tot += row["total"]
         if row.get("paid"):
             tot_pago += row["total"]
         r += 1
     ws.cell(r, 1, f"{len(rows)} sellers").font = Font(bold=True)
-    ws.cell(r, 11, round(tot, 2)).font = Font(bold=True)
+    ws.cell(r, 12, round(tot, 2)).font = Font(bold=True)
     ws.cell(r + 1, 1, "Pago").font = Font(bold=True)
-    ws.cell(r + 1, 11, round(tot_pago, 2))
+    ws.cell(r + 1, 12, round(tot_pago, 2))
     ws.cell(r + 2, 1, "A receber").font = Font(bold=True)
-    ws.cell(r + 2, 11, round(tot - tot_pago, 2))
+    ws.cell(r + 2, 12, round(tot - tot_pago, 2))
 
     out = io.BytesIO()
     wb.save(out)

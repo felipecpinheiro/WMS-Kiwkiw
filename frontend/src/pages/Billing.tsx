@@ -39,6 +39,7 @@ function useIsMobile() {
 
 const PARAM_KEYS = [
   'preco_unitario', 'min_pedidos', 'valor_minimo_b2c', 'franquia_recebimentos', 'valor_recebimento',
+  'franquia_skus', 'valor_sku_adicional',
   'manuseio_b2b', 'valor_caixa_b2b',
   'adic_produto_b2b', 'franquia_produtos_b2b',
   'limite_itens_b2b', 'tipos_caixa_inclusos', 'cota_caixas_mes', 'franquia_m3',
@@ -202,7 +203,7 @@ function draftFromPayload(p: any): Draft {
 
 export default function BillingPage() {
   const qc = useQueryClient();
-  const [tab, setTab] = useState<'seller' | 'cons' | 'receb'>('seller');
+  const [tab, setTab] = useState<'seller' | 'cons' | 'receb' | 'skus'>('seller');
   const [sellerId, setSellerId] = useState<number | ''>('');
   const [refMonth, setRefMonth] = useState(() => todayBrasiliaStr().slice(0, 7));
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -289,6 +290,7 @@ export default function BillingPage() {
       const res = await billingApi.saveClosing(Number(sellerId), refMonth, body);
       qc.setQueryData(['billing-closing', sellerId, refMonth], res.data);
       qc.invalidateQueries(['billing-consolidated']);
+      qc.invalidateQueries(['billing-skus']);
       setDirty(false);
       if (okMsg) toast.success(okMsg);
       if (res.data?.repetir_aviso) toast(res.data.repetir_aviso, { icon: '⚠️', duration: 6000 });
@@ -307,6 +309,7 @@ export default function BillingPage() {
       if (res?.data?.status) qc.setQueryData(['billing-closing', sellerId, refMonth], res.data);
       else qc.invalidateQueries(['billing-closing', sellerId, refMonth]);
       qc.invalidateQueries(['billing-consolidated']);
+      qc.invalidateQueries(['billing-skus']);
       toast.success(ok);
       if (res?.data?.repetir_aviso) toast(res.data.repetir_aviso, { icon: '⚠️', duration: 6000 });
     } catch (e: any) {
@@ -454,17 +457,20 @@ export default function BillingPage() {
       </div>
 
       {/* abas */}
-      <div className="flex gap-1 border-b border-line">
-        {(['seller', 'cons', 'receb'] as const).map(t => (
+      <div className="flex gap-0.5 md:gap-1 border-b border-line">
+        {(['seller', 'cons', 'receb', 'skus'] as const).map(t => (
           <button key={t} onClick={() => setTab(t)}
-            className={`flex-1 md:flex-none px-2 md:px-4 py-2.5 text-sm font-semibold border-b-2 -mb-px ${tab === t ? 'text-violet-400 border-violet-400' : 'text-t3 border-transparent'}`}>
-            {t === 'seller' ? 'Fechamento do seller' : t === 'cons' ? 'Consolidado do mês' : 'Recebimentos'}
+            className={`flex-auto md:flex-none px-1 md:px-4 py-2.5 text-xs md:text-sm font-semibold border-b-2 -mb-px ${tab === t ? 'text-violet-400 border-violet-400' : 'text-t3 border-transparent'}`}>
+            {/* No celular os nomes são curtos para as 4 abas caberem na largura */}
+            <span className="md:hidden">{t === 'seller' ? 'Fechamento' : t === 'cons' ? 'Consolidado' : t === 'receb' ? 'Recebimentos' : 'SKUs'}</span>
+            <span className="hidden md:inline">{t === 'seller' ? 'Fechamento do seller' : t === 'cons' ? 'Consolidado do mês' : t === 'receb' ? 'Recebimentos' : 'SKUs'}</span>
           </button>
         ))}
       </div>
 
       {tab === 'cons' && <Consolidated refMonth={refMonth} onOpen={(sid) => { setSellerId(sid); setTab('seller'); }} />}
       {tab === 'receb' && <ReceiptsTab refMonth={refMonth} onOpen={(sid) => { setSellerId(sid); setTab('seller'); }} />}
+      {tab === 'skus' && <SkusTab refMonth={refMonth} onOpen={(sid) => { setSellerId(sid); setTab('seller'); }} />}
 
       {tab === 'seller' && !sellerId && (
         <div className="bg-surface border border-dashed border-line rounded-xl p-12 text-center">
@@ -581,6 +587,23 @@ export default function BillingPage() {
                 <p className="text-[11px] text-t4">
                   Conta 1 por agendamento marcado como Recebido no mês. Cobra só o que passar da franquia
                   (ex.: franquia 4 → cobra do 5º). Valor 0 = sem cobrança.
+                </p>
+              </ParamGroup>
+              <ParamGroup title="SKUs cadastrados">
+                <NumRow label="Franquia de SKUs (inclusos / mês)" v={draft.params.franquia_skus} onChange={v => setParam('franquia_skus', v)} int />
+                <NumRow label="Valor por SKU adicional (R$)" v={draft.params.valor_sku_adicional} onChange={v => setParam('valor_sku_adicional', v)} />
+                {payload.skus_aplica ? (
+                  <p className="text-xs text-t2 py-1">
+                    {isClosed ? 'SKUs no fechamento' : 'SKUs contados agora'}: <b>{payload.fatura.skus.qtd}</b>
+                  </p>
+                ) : (
+                  <p className="text-xs text-amber-400 py-1">
+                    {isClosed ? 'Este mês foi fechado sem a cobrança por SKU.' : 'A cobrança por SKU vale a partir de 11/2026.'}
+                  </p>
+                )}
+                <p className="text-[11px] text-t4">
+                  Conta SKUs ativos e não descontinuados. Cobra só o que passar da franquia (ex.: franquia 500 →
+                  cobra do 501º). Mês aberto usa o número atual; fechar congela. Valor 0 = sem cobrança.
                 </p>
               </ParamGroup>
               <ParamGroup title="Classificação B2C × B2B">
@@ -803,6 +826,10 @@ function FaturaTable({ f }: any) {
       {f.recebimentos && f.recebimentos.adicional > 0 && (
         <Row lbl={`Recebimentos de carga (${f.recebimentos.qtd} no mês, franquia ${f.recebimentos.franquia}) — fora dos subtotais`}
           c={f.recebimentos.adicional} b={null} />
+      )}
+      {f.skus && f.skus.adicional > 0 && (
+        <Row lbl={`SKUs adicionais (${f.skus.qtd} SKUs, franquia ${f.skus.franquia}) — fora dos subtotais`}
+          c={f.skus.adicional} b={null} />
       )}
       {f.faixa_aplicada && (
         <div className="px-4 py-2 text-[11px] text-t3 bg-surface-2">
@@ -1106,7 +1133,7 @@ function Consolidated({ refMonth, onOpen }: { refMonth: string; onOpen: (sid: nu
                       </div>
                       {open && (
                         <div className="mt-2 pt-2 border-t border-line-soft text-xs space-y-1">
-                          {([['B2C', r.b2c], ['B2B', r.b2b], ['Seguro', r.seguro], ['Armazenagem', r.armazenagem], ['Avulsos', r.avulsos], ['Recebimentos', r.recebimentos]] as const).map(([k, v]) => (
+                          {([['B2C', r.b2c], ['B2B', r.b2b], ['Seguro', r.seguro], ['Armazenagem', r.armazenagem], ['Avulsos', r.avulsos], ['Recebimentos', r.recebimentos], ['SKUs', r.skus]] as const).map(([k, v]) => (
                             <div key={k} className="flex justify-between text-t2">
                               <span>{k}</span><span className="font-mono">{brl(v)}</span>
                             </div>
@@ -1145,6 +1172,7 @@ function Consolidated({ refMonth, onOpen }: { refMonth: string; onOpen: (sid: nu
             <th className="text-right px-2 py-1.5">Armazenagem</th>
             <th className="text-right px-2 py-1.5">Avulsos</th>
             <th className="text-right px-2 py-1.5">Recebimentos</th>
+            <th className="text-right px-2 py-1.5">SKUs</th>
             <th className="text-right px-2 py-1.5">Total</th>
             <th className="text-left px-2 py-1.5">Situação</th>
             <th className="text-center px-2 py-1.5">Pago?</th>
@@ -1155,7 +1183,7 @@ function Consolidated({ refMonth, onOpen }: { refMonth: string; onOpen: (sid: nu
               return (
                 <Fragment key={g.unit}>
                   <tr className="bg-surface-2">
-                    <td colSpan={11} className="px-2 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-violet-300">
+                    <td colSpan={12} className="px-2 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-violet-300">
                       {g.unit}
                     </td>
                   </tr>
@@ -1171,6 +1199,7 @@ function Consolidated({ refMonth, onOpen }: { refMonth: string; onOpen: (sid: nu
                       <td className="px-2 py-1.5 text-right font-mono">{brl(r.armazenagem)}</td>
                       <td className="px-2 py-1.5 text-right font-mono">{brl(r.avulsos)}</td>
                       <td className="px-2 py-1.5 text-right font-mono">{brl(r.recebimentos)}</td>
+                      <td className="px-2 py-1.5 text-right font-mono">{brl(r.skus)}</td>
                       <td className="px-2 py-1.5 text-right font-mono font-semibold">{brl(r.total)}</td>
                       <td className="px-2 py-1.5">{r.status}</td>
                       <td className="px-2 py-1.5 text-center" onClick={e => e.stopPropagation()}>
@@ -1184,7 +1213,7 @@ function Consolidated({ refMonth, onOpen }: { refMonth: string; onOpen: (sid: nu
                     </tr>
                   ))}
                   <tr className="border-t border-line-soft font-semibold text-t2">
-                    <td colSpan={8} className="px-2 py-1.5 text-right">Subtotal {g.unit}</td>
+                    <td colSpan={9} className="px-2 py-1.5 text-right">Subtotal {g.unit}</td>
                     <td className="px-2 py-1.5 text-right font-mono text-t1">{brl(sub)}</td>
                     <td colSpan={2}></td>
                   </tr>
@@ -1193,7 +1222,7 @@ function Consolidated({ refMonth, onOpen }: { refMonth: string; onOpen: (sid: nu
             })}
             {!!rows.length && (
               <tr className="border-t-2 border-line font-bold">
-                <td colSpan={8} className="px-2 py-2 text-right text-t2">TOTAL GERAL DO MÊS</td>
+                <td colSpan={9} className="px-2 py-2 text-right text-t2">TOTAL GERAL DO MÊS</td>
                 <td className="px-2 py-2 text-right font-mono text-t1">{brl(grandTotal)}</td>
                 <td colSpan={2}></td>
               </tr>
@@ -1201,21 +1230,21 @@ function Consolidated({ refMonth, onOpen }: { refMonth: string; onOpen: (sid: nu
             {!!rows.length && (
               <>
                 <tr className="text-t2">
-                  <td colSpan={8} className="px-2 py-1 text-right">Pago ({nPago} sellers)</td>
+                  <td colSpan={9} className="px-2 py-1 text-right">Pago ({nPago} sellers)</td>
                   <td className="px-2 py-1 text-right font-mono text-teal-400">{brl(totalPago)}</td>
                   <td colSpan={2}></td>
                 </tr>
                 <tr className="text-t2">
-                  <td colSpan={8} className="px-2 py-1 text-right">A receber ({rows.length - nPago} sellers)</td>
+                  <td colSpan={9} className="px-2 py-1 text-right">A receber ({rows.length - nPago} sellers)</td>
                   <td className="px-2 py-1 text-right font-mono text-amber-400">{brl(grandTotal - totalPago)}</td>
                   <td colSpan={2}></td>
                 </tr>
               </>
             )}
             {!!rows.length && !visibleRows.length && (
-              <tr><td colSpan={11} className="px-2 py-6 text-center text-t4">Nenhum seller neste filtro</td></tr>
+              <tr><td colSpan={12} className="px-2 py-6 text-center text-t4">Nenhum seller neste filtro</td></tr>
             )}
-            {!rows.length && <tr><td colSpan={11} className="px-2 py-6 text-center text-t4">Nenhum seller com NF de saída neste mês</td></tr>}
+            {!rows.length && <tr><td colSpan={12} className="px-2 py-6 text-center text-t4">Nenhum seller com NF de saída neste mês</td></tr>}
           </tbody>
         </table>
         )}
@@ -1332,6 +1361,74 @@ function ReceiptsTab({ refMonth, onOpen }: { refMonth: string; onOpen: (sid: num
                 </div>
               )}
             </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Aba "SKUs" (30/11/2026) ─────────────────────────────────────────────────
+// SKUs cadastrados e adicional do mês, por seller. Mês fechado lê o snapshot
+// congelado; mês aberto usa a contagem de agora. O cálculo vem do servidor.
+function SkusTab({ refMonth, onOpen }: { refMonth: string; onOpen: (sid: number) => void }) {
+  const { data, isLoading, error } = useQuery(['billing-skus', refMonth], () =>
+    billingApi.skus(refMonth).then(r => r.data));
+  const [onlyCharged, setOnlyCharged] = useState(false);
+  const rows = (data?.rows || []).filter(r => !onlyCharged || r.adicional > 0);
+
+  if (isLoading) return <p className="text-sm text-t4">Carregando…</p>;
+  if (error) return <p className="text-sm text-bad">Não foi possível carregar os SKUs.</p>;
+  if (data && !data.aplica) {
+    return (
+      <div className="bg-surface border border-dashed border-line rounded-xl p-10 text-center text-t4 text-sm">
+        A cobrança por SKU vale a partir de {data.inicio.slice(5, 7)}/{data.inicio.slice(0, 4)}.
+      </div>
+    );
+  }
+  const cols = 'md:grid-cols-[1.6fr_.7fr_.7fr_.9fr_.9fr_.8fr]';
+  return (
+    <div className="space-y-3">
+      <p className="text-xs text-t4">
+        Conta SKUs ativos e não descontinuados. Adicional = (SKUs − franquia) × valor, quando positivo.
+        Mês aberto mostra o número de agora; mês fechado, o congelado.
+      </p>
+      <div className="flex flex-wrap items-center gap-4 text-xs text-t3">
+        <span><strong className="text-t1">{(data?.total_qtd ?? 0).toLocaleString('pt-BR')}</strong> SKU(s)</span>
+        <span>Adicional do mês: <strong className="text-t1 font-mono">{brl(data?.total_adicional ?? 0)}</strong></span>
+        <label className="flex items-center gap-1.5 cursor-pointer md:ml-auto">
+          <input type="checkbox" checked={onlyCharged} onChange={e => setOnlyCharged(e.target.checked)}
+            className="w-3.5 h-3.5 accent-violet-600" />
+          Só com adicional
+        </label>
+      </div>
+      {!rows.length ? (
+        <div className="bg-surface border border-dashed border-line rounded-xl p-10 text-center text-t4 text-sm">
+          {onlyCharged ? 'Nenhum seller com adicional de SKUs neste mês.' : 'Nenhum seller ativo.'}
+        </div>
+      ) : (
+        <div className="border border-line rounded-xl overflow-hidden bg-surface">
+          <div className={`hidden md:grid ${cols} gap-x-3 px-4 py-2 bg-surface-2 text-[10px] uppercase tracking-wide text-t4 font-semibold`}>
+            <span>Seller</span><span className="text-right">SKUs</span><span className="text-right">Franquia</span>
+            <span className="text-right">Valor un.</span><span className="text-right">Adicional</span><span className="text-right">Mês</span>
+          </div>
+          {rows.map(r => (
+            <button key={r.seller_id} onClick={() => onOpen(r.seller_id)} title="Abrir fechamento do seller"
+              className="block w-full text-left px-4 py-2.5 border-t border-line-soft hover:bg-surface-2">
+              <div className={`grid grid-cols-2 ${cols} gap-x-3 gap-y-1 text-[13px] items-center`}>
+                <span className="text-t1 font-semibold col-span-2 md:col-span-1">
+                  {r.seller_name}{r.active ? '' : ' (inativo)'}
+                  <span className="block text-[10px] font-normal text-t4">{r.unit_name ?? 'Sem unidade'}</span>
+                </span>
+                <span className="md:text-right text-t2"><span className="md:hidden text-t4 text-[11px]">SKUs: </span>{r.qtd ?? '—'}</span>
+                <span className="md:text-right text-t2"><span className="md:hidden text-t4 text-[11px]">Franquia: </span>{r.qtd == null ? '—' : r.franquia}</span>
+                <span className="md:text-right font-mono text-t2"><span className="md:hidden text-t4 text-[11px]">Valor un.: </span>{r.qtd == null ? '—' : brl(r.valor_unit)}</span>
+                <span className={`md:text-right font-mono font-semibold ${r.adicional > 0 ? 'text-t1' : 'text-t4'}`}>
+                  <span className="md:hidden text-t4 text-[11px] font-normal">Adicional: </span>{brl(r.adicional)}
+                </span>
+                <span className="md:text-right text-[11px] text-t3">{r.status === 'closed' ? 'fechado' : 'em aberto'}</span>
+              </div>
+            </button>
           ))}
         </div>
       )}

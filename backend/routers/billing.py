@@ -119,6 +119,15 @@ def _normalize_inicio_contrato(raw: str) -> str:
     return v
 
 
+def _apply_params(row: models.BillingSellerParams, body: schemas.BillingSellerParamsIn):
+    """Grava os parâmetros recebidos. Campo opcional ausente (tela aberta antes
+    de uma publicação) mantém o valor gravado."""
+    for f in calc.PARAM_FIELDS:
+        value = getattr(body, f)
+        if value is not None:
+            setattr(row, f, value)
+
+
 def _seller_or_404(db: Session, seller_id: int) -> models.Seller:
     s = db.query(models.Seller).filter(models.Seller.id == seller_id).first()
     if not s:
@@ -163,8 +172,7 @@ def put_seller_params(
     inicio_norm = _normalize_inicio_contrato(body.inicio_contrato)
     # Fonte única: grava TODOS os parâmetros no default do seller. É o mesmo
     # registro que o Faturamento de mês aberto lê e grava.
-    for f in calc.PARAM_FIELDS:
-        setattr(row, f, getattr(body, f))
+    _apply_params(row, body)
     row.faixas_pedidos = faixas_norm   # forma canônica (validada acima)
     row.inicio_contrato = inicio_norm  # metadado, fora de PARAM_FIELDS
     _audit(db, current_user, "UPDATE_SELLER_PARAMS", seller_id, body.model_dump())
@@ -443,8 +451,7 @@ def put_closing(
     # (billing_seller_params) — o mesmo registro da aba Comercial. A linha do
     # `closing` guarda só o que é do mês: ajustes avulsos e overrides de NF.
     sp = _get_or_create_params(db, seller_id)
-    for f in calc.PARAM_FIELDS:
-        setattr(sp, f, getattr(body, f))
+    _apply_params(sp, body)
     sp.faixas_pedidos = faixas_norm
     sp.inicio_contrato = inicio_norm
 
@@ -642,15 +649,36 @@ def _mask_receipts_for_seller(payload: dict) -> None:
     # a franquia/valor unitario vivem em params (ja escondido do seller)
 
 
+def _mask_skus_for_seller(payload: dict) -> None:
+    """
+    SKUs cadastrados (30/11/2026), mesma regra do recebimento: para o SELLER a
+    quantidade e o adicional so aparecem com o mes FECHADO; em mes aberto o
+    total_geral dele sai SEM o adicional. Franquia e valor ele ve em `params`.
+    """
+    f = payload.get("fatura")
+    if not isinstance(f, dict):
+        return
+    sk = f.pop("skus", None) or {}
+    adicional = float(sk.get("adicional") or 0.0)
+    if adicional <= 0:
+        return
+    if payload.get("status") == "closed":
+        f["skus"] = {"qtd": sk.get("qtd"), "adicional": adicional}
+    else:
+        f["total_geral"] = calc.r2(float(f.get("total_geral") or 0.0) - adicional)
+
+
 def _seller_doc_payload(payload: dict) -> dict:
-    """PDF/Excel do seller: mesma mascara de recebimentos do JSON dele."""
+    """PDF/Excel do seller: mesma mascara de recebimentos e SKUs do JSON dele."""
     # 12/11/2026: franquia/valor de recebimento agora ficam visiveis (igual ao portal).
     _mask_receipts_for_seller(payload)
+    _mask_skus_for_seller(payload)
     return payload
 
 
 def _strip_for_seller(payload: dict) -> dict:
     _mask_receipts_for_seller(payload)
+    _mask_skus_for_seller(payload)
     for k in _SELLER_HIDDEN_TOP:
         payload.pop(k, None)
     fatura = payload.get("fatura")
@@ -776,6 +804,78 @@ def get_month_receipts(
     }
 
 
+# ── SKUs cadastrados do mês (aba do Financeiro, 30/11/2026) ───────────────────
+
+@router.get("/skus/{ref_month}")
+def get_month_skus(
+    ref_month: str,
+    current_user: models.User = Depends(require_billing_access),
+    db: Session = Depends(get_db),
+):
+    """Aba "SKUs": todos os sellers ativos + quem tem fechamento com a cobrança.
+
+    Mês fechado lê o snapshot; aberto usa a contagem de agora. `qtd` nulo =
+    fechamento sem a cobrança. Mês anterior ao início da regra: lista vazia.
+    """
+    _check_month(ref_month)
+    if not 1 <= int(ref_month[5:7]) <= 12:
+        raise HTTPException(400, "Mês inválido")
+    if not calc.skus_apply(ref_month):
+        return {"ref_month": ref_month, "aplica": False, "inicio": calc.SKU_CHARGE_START,
+                "rows": [], "total_qtd": 0, "total_adicional": 0.0}
+
+    closed = {
+        c.seller_id: c for c in db.query(models.BillingMonthlyClosing).filter(
+            models.BillingMonthlyClosing.ref_month == ref_month,
+            models.BillingMonthlyClosing.status == "closed",
+        ).all()
+    }
+    with_charge = [sid for sid, c in closed.items() if c.n_skus is not None]
+    sellers = (
+        db.query(models.Seller).options(joinedload(models.Seller.unit))
+        .filter(or_(models.Seller.active == True,  # noqa: E712
+                    models.Seller.id.in_(with_charge or [-1])))
+        .all()
+    )
+    counts = calc.count_billable_skus(db)
+    params_rows = {p.seller_id: p for p in db.query(models.BillingSellerParams).all()}
+
+    rows = []
+    for seller in sellers:
+        closing = closed.get(seller.id)
+        if closing is not None:
+            charged = closing.n_skus is not None
+            data = {
+                "qtd": closing.n_skus if charged else None,
+                "franquia": int(closing.franquia_skus or 0) if charged else 0,
+                "valor_unit": calc.r2(closing.valor_sku_adicional) if charged else 0.0,
+                "adicional": calc.r2(closing.t_skus) if charged else 0.0,
+            }
+        else:
+            row = params_rows.get(seller.id)
+            params = calc.params_from_obj(row) if row else dict(calc.DEFAULT_PARAMS)
+            data = calc.skus_charge(params, counts.get(seller.id, 0))
+        unit = seller.unit
+        rows.append({
+            "seller_id": seller.id,
+            "seller_name": seller.trade_name or seller.name,
+            "unit_id": seller.unit_id,
+            "unit_name": unit.name if unit else None,
+            "active": seller.active,
+            "status": "closed" if closing is not None else "open",
+            **data,
+        })
+    rows.sort(key=lambda r: (r["unit_name"] is None, (r["unit_name"] or "").lower(), r["seller_name"].lower()))
+    return {
+        "ref_month": ref_month,
+        "aplica": True,
+        "inicio": calc.SKU_CHARGE_START,
+        "rows": rows,
+        "total_qtd": sum(r["qtd"] or 0 for r in rows),
+        "total_adicional": calc.r2(sum(r["adicional"] for r in rows)),
+    }
+
+
 # ── consolidado ──────────────────────────────────────────────────────────────
 
 def _sellers_for_month(db: Session, ref_month: str) -> tuple[list[models.Seller], set[int]]:
@@ -811,8 +911,18 @@ def _sellers_for_month(db: Session, ref_month: str) -> tuple[list[models.Seller]
             models.InboundAppointment.received_at <= end,
         ).distinct().all()
     }
-    movement_ids = ids_with_nf | ids_with_closing | ids_with_receipt
     active_ids = {r[0] for r in db.query(models.Seller.id).filter(models.Seller.active == True).all()}  # noqa: E712
+    # SKUs cadastrados (30/11/2026): seller ATIVO que passa da franquia deve a
+    # cobrança mesmo sem movimento — entra com a fatura completa calculada.
+    ids_with_skus: set[int] = set()
+    if calc.skus_apply(ref_month):
+        counts = calc.count_billable_skus(db)
+        for p in db.query(models.BillingSellerParams).filter(
+                models.BillingSellerParams.valor_sku_adicional > 0).all():
+            if (p.seller_id in active_ids
+                    and calc.skus_charge(calc.params_from_obj(p), counts.get(p.seller_id, 0))["adicional"] > 0):
+                ids_with_skus.add(p.seller_id)
+    movement_ids = ids_with_nf | ids_with_closing | ids_with_receipt | ids_with_skus
     ids = movement_ids | active_ids
     if not ids:
         return [], movement_ids
@@ -868,6 +978,7 @@ def _consolidated_rows(db: Session, ref_month: str) -> list[dict]:
                 "armazenagem": f["armazenagem"],
                 "avulsos": f["avulsos"],
                 "recebimentos": f["recebimentos"]["adicional"],
+                "skus": f["skus"]["adicional"],
                 "total": f["total_geral"],
                 "status": "fechado" if payload["status"] == "closed"
                           else ("em aberto" if payload["persisted"] else "não iniciado"),
@@ -890,6 +1001,7 @@ def _consolidated_rows(db: Session, ref_month: str) -> list[dict]:
                 "armazenagem": 0.0,
                 "avulsos": 0.0,
                 "recebimentos": 0.0,
+                "skus": 0.0,
                 "total": 0.0,
                 "status": "não iniciado",
                 **_paid_fields(payments.get(seller.id)),

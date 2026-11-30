@@ -768,6 +768,11 @@ class BillingSellerParamsIn(BaseModel):
     # acima da franquia. 0 e 0 = sem cobrança.
     franquia_recebimentos: int = Field(0, ge=0, le=100000)
     valor_recebimento: float = Field(0.0, ge=0, le=1000000)
+    # SKUs cadastrados (30/11/2026): cobra valor_sku_adicional por SKU acima da
+    # franquia. Opcionais de propósito: uma tela antiga (sem F5) não manda os
+    # campos, e o servidor mantém o que está gravado em vez de zerar.
+    franquia_skus: Optional[int] = Field(None, ge=0, le=1000000)
+    valor_sku_adicional: Optional[float] = Field(None, ge=0, le=1000000)
     manuseio_b2b: float = 0.0
     valor_caixa_b2b: float = 0.0
     adic_produto_b2b: float = 0.0

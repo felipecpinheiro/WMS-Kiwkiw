@@ -255,7 +255,15 @@ def run_light_migrations():
                 if not col_exists(_bt, "valor_recebimento"):
                     index_migrations.append(
                         f"ALTER TABLE {_bt} ADD COLUMN valor_recebimento FLOAT DEFAULT 0 NOT NULL")
-            for _c, _t in (("n_recebimentos", "INTEGER"), ("t_recebimentos", "FLOAT"), ("recebimentos_json", "TEXT")):
+                # Faturamento (30/11/2026): cobrança por SKU cadastrado acima da franquia.
+                if not col_exists(_bt, "franquia_skus"):
+                    index_migrations.append(
+                        f"ALTER TABLE {_bt} ADD COLUMN franquia_skus INTEGER DEFAULT 0 NOT NULL")
+                if not col_exists(_bt, "valor_sku_adicional"):
+                    index_migrations.append(
+                        f"ALTER TABLE {_bt} ADD COLUMN valor_sku_adicional FLOAT DEFAULT 0 NOT NULL")
+            for _c, _t in (("n_recebimentos", "INTEGER"), ("t_recebimentos", "FLOAT"), ("recebimentos_json", "TEXT"),
+                           ("n_skus", "INTEGER"), ("t_skus", "FLOAT")):
                 if not col_exists("billing_monthly_closings", _c):
                     index_migrations.append(f"ALTER TABLE billing_monthly_closings ADD COLUMN {_c} {_t}")
             # Faturamento (09/09/2026): mês de início do contrato do seller
@@ -499,9 +507,17 @@ def run_light_migrations():
                 if "valor_recebimento" not in _cols:
                     index_migrations.append(
                         f"ALTER TABLE {_bt} ADD COLUMN valor_recebimento FLOAT DEFAULT 0 NOT NULL")
+                # Faturamento (30/11/2026): cobrança por SKU cadastrado acima da franquia.
+                if "franquia_skus" not in _cols:
+                    index_migrations.append(
+                        f"ALTER TABLE {_bt} ADD COLUMN franquia_skus INTEGER DEFAULT 0 NOT NULL")
+                if "valor_sku_adicional" not in _cols:
+                    index_migrations.append(
+                        f"ALTER TABLE {_bt} ADD COLUMN valor_sku_adicional FLOAT DEFAULT 0 NOT NULL")
             _bmc_cols = {r[1] for r in db.execute(
                 text("PRAGMA table_info(billing_monthly_closings)")).fetchall()}
-            for _c, _t in (("n_recebimentos", "INTEGER"), ("t_recebimentos", "FLOAT"), ("recebimentos_json", "TEXT")):
+            for _c, _t in (("n_recebimentos", "INTEGER"), ("t_recebimentos", "FLOAT"), ("recebimentos_json", "TEXT"),
+                           ("n_skus", "INTEGER"), ("t_skus", "FLOAT")):
                 if _c not in _bmc_cols:
                     index_migrations.append(f"ALTER TABLE billing_monthly_closings ADD COLUMN {_c} {_t}")
                 if _bt == "billing_seller_params" and "inicio_contrato" not in _cols:

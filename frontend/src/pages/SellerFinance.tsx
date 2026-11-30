@@ -269,6 +269,10 @@ function ParametrosMes({ payload }: { payload: any }) {
     rows.push(['Franquia de recebimentos de carga', String(pr.franquia_recebimentos ?? 0)]);
     rows.push(['Valor por recebimento acima da franquia', brl(pr.valor_recebimento)]);
   }
+  if (payload.skus_aplica) {
+    rows.push(['Franquia de SKUs cadastrados', String(pr.franquia_skus ?? 0)]);
+    rows.push(['Valor por SKU acima da franquia', brl(pr.valor_sku_adicional)]);
+  }
   return (
     <div className="bg-surface border border-line-soft rounded-2xl overflow-hidden">
       <button
@@ -435,6 +439,10 @@ export default function SellerFinanceTab({ sellerId }: { sellerId: number }) {
               {payload.fatura.recebimentos && payload.fatura.recebimentos.adicional > 0 && (
                 <FatRow label={`Recebimentos de carga (${payload.fatura.recebimentos.qtd} no mês)`}
                   b2c={payload.fatura.recebimentos.adicional} b2b={null} />
+              )}
+              {payload.fatura.skus && payload.fatura.skus.adicional > 0 && (
+                <FatRow label={`SKUs cadastrados acima da franquia (${payload.fatura.skus.qtd} SKUs)`}
+                  b2c={payload.fatura.skus.adicional} b2b={null} />
               )}
             </div>
 

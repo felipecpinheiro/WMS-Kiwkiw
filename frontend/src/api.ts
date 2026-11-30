@@ -1199,6 +1199,9 @@ export interface BillingSellerParams {
   // Recebimentos de carga (23/10/2026): cobra valor_recebimento por recebimento acima da franquia. 0 e 0 = sem.
   franquia_recebimentos?: number;
   valor_recebimento?: number;
+  // SKUs cadastrados (30/11/2026): cobra valor_sku_adicional por SKU acima da franquia. 0 e 0 = sem.
+  franquia_skus?: number;
+  valor_sku_adicional?: number;
   manuseio_b2b: number;
   valor_caixa_b2b: number;
   adic_produto_b2b: number;
@@ -1222,6 +1225,7 @@ export interface BillingSellerParams {
 
 export const EMPTY_BILLING_PARAMS: BillingSellerParams = {
   preco_unitario: 0, min_pedidos: 0, valor_minimo_b2c: 0, franquia_recebimentos: 0, valor_recebimento: 0,
+  franquia_skus: 0, valor_sku_adicional: 0,
   manuseio_b2b: 0, valor_caixa_b2b: 0,
   adic_produto_b2b: 0, franquia_produtos_b2b: 15,
   limite_itens_b2b: 0, tipos_caixa_inclusos: '', cota_caixas_mes: 0,
@@ -1241,6 +1245,17 @@ export interface BillingReceiptsRow {
 }
 export interface BillingReceiptsMonth {
   ref_month: string; rows: BillingReceiptsRow[]; total_qtd: number; total_adicional: number;
+}
+
+export interface BillingSkusRow {
+  seller_id: number; seller_name: string; unit_id: number | null; unit_name: string | null;
+  active: boolean; status: 'open' | 'closed';
+  // qtd nulo = mês fechado sem a cobrança por SKU
+  qtd: number | null; franquia: number; valor_unit: number; adicional: number;
+}
+export interface BillingSkusMonth {
+  ref_month: string; aplica: boolean; inicio: string;
+  rows: BillingSkusRow[]; total_qtd: number; total_adicional: number;
 }
 
 export interface BillingBoxPrice { box_key: string; price: number | null }
@@ -1314,6 +1329,9 @@ export const billingApi = {
   // aba "Recebimentos" (23/10/2026): recebimentos de carga do mês, por seller
   receipts: (refMonth: string) =>
     api.get<BillingReceiptsMonth>(`/billing/receipts/${refMonth}`),
+  // aba "SKUs" (30/11/2026): SKUs cadastrados e adicional do mês, por seller
+  skus: (refMonth: string) =>
+    api.get<BillingSkusMonth>(`/billing/skus/${refMonth}`),
   // anotação manual do financeiro: seller pagou a fatura do mês? (01/10/2026)
   setPaid: (refMonth: string, sellerId: number, paid: boolean) =>
     api.put<{ paid: boolean; paid_at: string | null; paid_by: string | null }>(

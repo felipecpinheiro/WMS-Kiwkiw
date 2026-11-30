@@ -27,6 +27,8 @@ interface BillingFields {
   valor_minimo_b2c: string;
   franquia_recebimentos: string;
   valor_recebimento: string;
+  franquia_skus: string;
+  valor_sku_adicional: string;
   manuseio_b2b: string;
   valor_caixa_b2b: string;
   adic_produto_b2b: string;
@@ -58,6 +60,7 @@ interface SellerForm {
 
 const EMPTY_BILLING: BillingFields = {
   preco_unitario: '', min_pedidos: '', valor_minimo_b2c: '', franquia_recebimentos: '', valor_recebimento: '',
+  franquia_skus: '', valor_sku_adicional: '',
   manuseio_b2b: '', valor_caixa_b2b: '',
   adic_produto_b2b: '', franquia_produtos_b2b: '15',
   limite_itens_b2b: '', tipos_caixa_inclusos: '', cota_caixas_mes: '',
@@ -105,6 +108,7 @@ function paramsToFields(p: any): BillingFields {
     preco_unitario: s(p.preco_unitario), min_pedidos: s(p.min_pedidos),
     valor_minimo_b2c: s(p.valor_minimo_b2c),
     franquia_recebimentos: s(p.franquia_recebimentos), valor_recebimento: s(p.valor_recebimento),
+    franquia_skus: s(p.franquia_skus), valor_sku_adicional: s(p.valor_sku_adicional),
     manuseio_b2b: s(p.manuseio_b2b), valor_caixa_b2b: s(p.valor_caixa_b2b),
     adic_produto_b2b: s(p.adic_produto_b2b),
     franquia_produtos_b2b: s(p.franquia_produtos_b2b ?? 15),
@@ -124,6 +128,7 @@ function fieldsToParams(b: BillingFields) {
     preco_unitario: NUM(b.preco_unitario), min_pedidos: NUM(b.min_pedidos, true),
     valor_minimo_b2c: NUM(b.valor_minimo_b2c),
     franquia_recebimentos: NUM(b.franquia_recebimentos, true), valor_recebimento: NUM(b.valor_recebimento),
+    franquia_skus: NUM(b.franquia_skus, true), valor_sku_adicional: NUM(b.valor_sku_adicional),
     manuseio_b2b: NUM(b.manuseio_b2b), valor_caixa_b2b: NUM(b.valor_caixa_b2b),
     adic_produto_b2b: NUM(b.adic_produto_b2b),
     franquia_produtos_b2b: NUM(b.franquia_produtos_b2b, true),
@@ -311,6 +316,7 @@ export default function SellersPage() {
       setDiscontinuedPaste('');
       setDiscontinuedPreview(null);
       await reloadDiscontinued();
+      qc.invalidateQueries('sellers');
     } catch (err: any) {
       toast.error(err?.response?.data?.detail?.message || err?.response?.data?.detail || 'Falha ao confirmar');
     } finally {
@@ -343,6 +349,7 @@ export default function SellersPage() {
       setDiscontinuedPaste('');
       setReactivatePreview(null);
       await reloadDiscontinued();
+      qc.invalidateQueries('sellers');
     } catch (err: any) {
       toast.error(err?.response?.data?.detail?.message || err?.response?.data?.detail || 'Falha ao confirmar');
     } finally {
@@ -358,6 +365,7 @@ export default function SellersPage() {
       await cadastrosApi.removeDiscontinuedSku(editId, sku);
       toast.success(`SKU ${sku} voltou a ser vendido`);
       await reloadDiscontinued();
+      qc.invalidateQueries('sellers');
     } catch (err: any) {
       toast.error(err?.response?.data?.detail || 'Falha ao reverter');
     } finally {
@@ -787,6 +795,27 @@ export default function SellersPage() {
                   </div>
                   <p className="text-[11px] text-t4 mt-1">
                     Conta 1 por agendamento recebido no mês; cobra só o que passar da franquia. Valor 0 = sem cobrança.
+                  </p>
+                </div>
+                <div className="rounded-lg border border-line p-2">
+                  <div className="text-[11px] font-semibold text-t2 mb-1">SKUs cadastrados</div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs text-t3 mb-1">Franquia de SKUs (inclusos / mês)</label>
+                      <input type="number" step="1" min="0" value={form.billing.franquia_skus}
+                        onChange={e => setBilling('franquia_skus', e.target.value)}
+                        className={cls} style={clsStyle} />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-t3 mb-1">Valor por SKU adicional (R$)</label>
+                      <input type="number" step="0.01" min="0" value={form.billing.valor_sku_adicional}
+                        onChange={e => setBilling('valor_sku_adicional', e.target.value)}
+                        className={cls} style={clsStyle} />
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-t4 mt-1">
+                    Conta os SKUs ativos e não descontinuados (a coluna SKUs desta tela); cobra só o que passar
+                    da franquia, a partir de 11/2026. Valor 0 = sem cobrança.
                   </p>
                 </div>
                 <div className="grid grid-cols-2 gap-3 pt-1">

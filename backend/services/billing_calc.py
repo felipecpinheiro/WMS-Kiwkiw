@@ -21,7 +21,7 @@ from calendar import monthrange
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 
 from .. import models
@@ -45,7 +45,13 @@ PARAM_FIELDS = (
     "valor_minimo_b2c",
     # Recebimentos de carga (23/10/2026): franquia e valor por recebimento acima dela.
     "franquia_recebimentos", "valor_recebimento",
+    # SKUs cadastrados (30/11/2026): franquia e valor por SKU acima dela.
+    "franquia_skus", "valor_sku_adicional",
 )
+
+# Primeiro mês em que a cobrança por SKU cadastrado vale (decisão do dono).
+# Meses anteriores não cobram, mesmo em aberto.
+SKU_CHARGE_START = "2026-11"
 
 DEFAULT_PARAMS = {
     "preco_unitario": 0.0, "min_pedidos": 0, "manuseio_b2b": 0.0,
@@ -57,6 +63,7 @@ DEFAULT_PARAMS = {
     "usar_faixas_pedidos": False, "faixas_pedidos": "",
     "valor_minimo_b2c": 0.0,
     "franquia_recebimentos": 0, "valor_recebimento": 0.0,
+    "franquia_skus": 0, "valor_sku_adicional": 0.0,
 }
 
 
@@ -280,6 +287,49 @@ def receipts_charge(params: dict, qtd: int) -> dict:
             "adicional": r2(max(0, int(qtd) - franquia) * valor)}
 
 
+# ── SKUs cadastrados ─────────────────────────────────────────────────────────
+
+def skus_apply(ref_month: str) -> bool:
+    return ref_month >= SKU_CHARGE_START
+
+
+def count_billable_skus(db: Session, seller_ids: Optional[list[int]] = None) -> dict[int, int]:
+    """{seller_id: nº de SKUs cobráveis} AGORA: produto ativo no cadastro e não
+    descontinuado (com ou sem saldo; insumo conta). Seller sem nenhum não aparece.
+
+    É a mesma contagem da coluna "SKUs" da tela de Sellers. Não há histórico:
+    mês aberto usa o número do momento e o fechamento congela.
+    """
+    discontinued = (
+        db.query(models.DiscontinuedSku.id)
+        .filter(
+            models.DiscontinuedSku.seller_id == models.Product.seller_id,
+            models.DiscontinuedSku.sku == models.Product.sku,
+        )
+        .exists()
+    )
+    q = (
+        db.query(models.Product.seller_id, func.count(models.Product.id))
+        .filter(models.Product.active == True, ~discontinued)  # noqa: E712
+    )
+    if seller_ids is not None:
+        q = q.filter(models.Product.seller_id.in_(seller_ids or [-1]))
+    return {sid: int(n) for sid, n in q.group_by(models.Product.seller_id).all()}
+
+
+def skus_charge(params: dict, qtd: int) -> dict:
+    """adicional = (qtd - franquia) x valor, quando positivo. Na franquia = 0."""
+    franquia = int(params.get("franquia_skus") or 0)
+    valor = float(params.get("valor_sku_adicional") or 0.0)
+    return {"qtd": int(qtd), "franquia": franquia, "valor_unit": r2(valor),
+            "adicional": r2(max(0, int(qtd) - franquia) * valor)}
+
+
+def no_skus_charge() -> dict:
+    """Mês sem a cobrança (anterior a 11/2026 ou fechado antes da regra)."""
+    return {"qtd": 0, "franquia": 0, "valor_unit": 0.0, "adicional": 0.0}
+
+
 def list_month_orders(db: Session, seller_id: int, ref_month: str) -> list[models.Order]:
     start, end = month_range(ref_month)
     return (
@@ -431,14 +481,19 @@ def compute_live(
             })
 
     receipts = list_month_receipts(db, seller_id, ref_month)
+    aplica_skus = skus_apply(ref_month)
+    skus = (skus_charge(params, count_billable_skus(db, [seller_id]).get(seller_id, 0))
+            if aplica_skus else no_skus_charge())
     fatura = _fatura(
         params, soma_b2c, soma_b2b, cubagem_m3, valor_segurado, adjustments,
         n_b2c=n_b2c, preco_b2c=preco_b2c, qtd_cobrada_b2c=qtd_cobrada_b2c,
         faixa_ativa=faixa_ativa, faixa_sel=faixa_sel,
         recebimentos=receipts_charge(params, len(receipts)),
+        skus=skus,
     )
     return {
         "status": "open",
+        "skus_aplica": aplica_skus,
         "recebimentos_list": receipts,
         "b2c_lines": b2c_lines,
         "b2b_lines": b2b_lines,
@@ -462,8 +517,9 @@ def _faixa_aplicada_dict(faixa_sel, preco_b2c, n_b2c, qtd_cobrada_b2c):
 
 def _fatura(params, soma_b2c, soma_b2b, cubagem, valor_segurado, adjustments,
             n_b2c=0, preco_b2c=0.0, qtd_cobrada_b2c=None,
-            faixa_ativa=False, faixa_sel=None, recebimentos=None) -> dict:
+            faixa_ativa=False, faixa_sel=None, recebimentos=None, skus=None) -> dict:
     receb = recebimentos or {"qtd": 0, "franquia": 0, "valor_unit": 0.0, "adicional": 0.0}
+    sk = skus or no_skus_charge()
     preco_unit = float(params.get("preco_unitario") or 0.0)
     min_ped = int(params.get("min_pedidos") or 0)
     # Mínimo do plano (01/10/2026), vale com ou sem faixa: até `min_ped` NFs B2C a
@@ -509,7 +565,9 @@ def _fatura(params, soma_b2c, soma_b2b, cubagem, valor_segurado, adjustments,
         "subtotal_b2b": r2(subtotal_b2b),
         # Recebimentos de carga: linha PROPRIA no total (nao entra nos subtotais B2C/B2B).
         "recebimentos": receb,
-        "total_geral": r2(subtotal_b2c + subtotal_b2b + receb["adicional"]),
+        # SKUs cadastrados: outra linha própria, também fora dos subtotais.
+        "skus": sk,
+        "total_geral": r2(subtotal_b2c + subtotal_b2b + receb["adicional"] + sk["adicional"]),
         "floor_b2c": r2(floor),
         "soma_real_b2c": r2(soma_b2c),
         "min_atingiu_piso": min_atingiu_piso,
@@ -570,6 +628,11 @@ def freeze(db: Session, closing: models.BillingMonthlyClosing, computed: dict) -
     closing.n_recebimentos = int(rc.get("qtd") or 0)
     closing.t_recebimentos = float(rc.get("adicional") or 0.0)
     closing.recebimentos_json = json.dumps(computed.get("recebimentos_list") or [], ensure_ascii=False)
+    # SKUs cadastrados: nulo quando o mês não tem a cobrança.
+    sk = f.get("skus") or {}
+    aplica = bool(computed.get("skus_aplica"))
+    closing.n_skus = int(sk.get("qtd") or 0) if aplica else None
+    closing.t_skus = float(sk.get("adicional") or 0.0) if aplica else None
 
 
 def clear_snapshot(db: Session, closing: models.BillingMonthlyClosing) -> None:
@@ -578,7 +641,8 @@ def clear_snapshot(db: Session, closing: models.BillingMonthlyClosing) -> None:
     ).delete(synchronize_session=False)
     for c in ("t_b2c_min", "t_b2b_min", "t_seguro", "t_armazenagem", "t_avulsos",
               "t_subtotal_b2c", "t_subtotal_b2b", "t_total_geral",
-              "n_recebimentos", "t_recebimentos", "recebimentos_json"):
+              "n_recebimentos", "t_recebimentos", "recebimentos_json",
+              "n_skus", "t_skus"):
         setattr(closing, c, None)
 
 
@@ -653,6 +717,15 @@ def read_frozen(db: Session, closing: models.BillingMonthlyClosing) -> dict:
         _min_piso = r2(closing.t_b2c_min) > r2(_soma_b2c) + 0.001
         _faixa_ap = None
 
+    # Nulo = fechado sem a cobrança por SKU (antes da regra ou antes de 11/2026).
+    _aplica_skus = getattr(closing, "n_skus", None) is not None
+    _skus = ({
+        "qtd": int(closing.n_skus),
+        "franquia": int(closing.franquia_skus or 0),
+        "valor_unit": r2(closing.valor_sku_adicional),
+        "adicional": r2(closing.t_skus),
+    } if _aplica_skus else no_skus_charge())
+
     fatura = {
         "b2c_min": r2(closing.t_b2c_min), "b2b_min": r2(closing.t_b2b_min),
         "seguro": r2(closing.t_seguro), "armazenagem": r2(closing.t_armazenagem),
@@ -665,6 +738,7 @@ def read_frozen(db: Session, closing: models.BillingMonthlyClosing) -> dict:
             "valor_unit": r2(getattr(closing, "valor_recebimento", 0.0) or 0.0),
             "adicional": r2(getattr(closing, "t_recebimentos", None) or 0.0),
         },
+        "skus": _skus,
         "floor_b2c": r2(_floor),
         "soma_real_b2c": r2(_soma_b2c),
         "min_atingiu_piso": _min_piso,
@@ -679,6 +753,7 @@ def read_frozen(db: Session, closing: models.BillingMonthlyClosing) -> dict:
         _rec_list = []
     return {
         "status": "closed",
+        "skus_aplica": _aplica_skus,
         "recebimentos_list": _rec_list,
         "b2c_lines": b2c_lines, "b2b_lines": b2b_lines,
         "soma_b2c": r2(sum(l["total"] for l in b2c_lines)),

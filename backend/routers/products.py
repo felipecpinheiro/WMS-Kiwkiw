@@ -26,6 +26,7 @@ from ..services.stock_manager import (
     remove_discontinued_sku, preview_reactivate_skus, confirm_reactivate_skus,
 )
 from ..services.excel_utils import ensure_xlsx_bytes
+from ..services import billing_calc
 from .. import models, schemas
 
 router = APIRouter(prefix="/cadastros", tags=["Cadastros"])
@@ -1658,15 +1659,20 @@ def list_sellers(
     sellers = sellers.order_by(models.Seller.trade_name).all()
 
     # Enriquece com contagem de SKUs e SKUs com estoque (queries otimizadas com GROUP BY)
-    sku_totals = dict(
-        db.query(models.Product.seller_id, _func.count(models.Product.id))
-        .filter(models.Product.active == True)
-        .group_by(models.Product.seller_id)
-        .all()
+    # Mesma contagem da cobrança por SKU (30/11/2026): ativos e não descontinuados.
+    sku_totals = billing_calc.count_billable_skus(db)
+    # "Estoque" também ignora descontinuado, para não ficar maior que "SKUs".
+    discontinued = (
+        db.query(models.DiscontinuedSku.id)
+        .filter(
+            models.DiscontinuedSku.seller_id == models.StockPosition.seller_id,
+            models.DiscontinuedSku.sku == models.StockPosition.sku,
+        )
+        .exists()
     )
     sku_with_stock = dict(
         db.query(models.StockPosition.seller_id, _func.count(models.StockPosition.id))
-        .filter(models.StockPosition.current_stock > 0)
+        .filter(models.StockPosition.current_stock > 0, ~discontinued)
         .group_by(models.StockPosition.seller_id)
         .all()
     )

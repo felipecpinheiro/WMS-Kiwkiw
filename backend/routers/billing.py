@@ -651,7 +651,7 @@ def _mask_receipts_for_seller(payload: dict) -> None:
 
 def _mask_skus_for_seller(payload: dict) -> None:
     """
-    SKUs cadastrados (30/11/2026), mesma regra do recebimento: para o SELLER a
+    SKUs com saldo (30/11/2026), mesma regra do recebimento: para o SELLER a
     quantidade e o adicional so aparecem com o mes FECHADO; em mes aberto o
     total_geral dele sai SEM o adicional. Franquia e valor ele ve em `params`.
     """
@@ -804,7 +804,7 @@ def get_month_receipts(
     }
 
 
-# ── SKUs cadastrados do mês (aba do Financeiro, 30/11/2026) ───────────────────
+# ── SKUs com saldo do mês (aba do Financeiro, 30/11/2026) ───────────────────
 
 @router.get("/skus/{ref_month}")
 def get_month_skus(
@@ -912,7 +912,7 @@ def _sellers_for_month(db: Session, ref_month: str) -> tuple[list[models.Seller]
         ).distinct().all()
     }
     active_ids = {r[0] for r in db.query(models.Seller.id).filter(models.Seller.active == True).all()}  # noqa: E712
-    # SKUs cadastrados (30/11/2026): seller ATIVO que passa da franquia deve a
+    # SKUs com saldo (30/11/2026): seller ATIVO que passa da franquia deve a
     # cobrança mesmo sem movimento — entra com a fatura completa calculada.
     ids_with_skus: set[int] = set()
     if calc.skus_apply(ref_month):

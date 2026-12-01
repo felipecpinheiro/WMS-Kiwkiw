@@ -1199,7 +1199,7 @@ export interface BillingSellerParams {
   // Recebimentos de carga (23/10/2026): cobra valor_recebimento por recebimento acima da franquia. 0 e 0 = sem.
   franquia_recebimentos?: number;
   valor_recebimento?: number;
-  // SKUs cadastrados (30/11/2026): cobra valor_sku_adicional por SKU acima da franquia. 0 e 0 = sem.
+  // SKUs com saldo (30/11/2026): cobra valor_sku_adicional por SKU acima da franquia. 0 e 0 = sem.
   franquia_skus?: number;
   valor_sku_adicional?: number;
   manuseio_b2b: number;
@@ -1329,7 +1329,7 @@ export const billingApi = {
   // aba "Recebimentos" (23/10/2026): recebimentos de carga do mês, por seller
   receipts: (refMonth: string) =>
     api.get<BillingReceiptsMonth>(`/billing/receipts/${refMonth}`),
-  // aba "SKUs" (30/11/2026): SKUs cadastrados e adicional do mês, por seller
+  // aba "SKUs" (30/11/2026): SKUs com saldo e adicional do mês, por seller
   skus: (refMonth: string) =>
     api.get<BillingSkusMonth>(`/billing/skus/${refMonth}`),
   // anotação manual do financeiro: seller pagou a fatura do mês? (01/10/2026)

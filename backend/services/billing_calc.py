@@ -45,11 +45,11 @@ PARAM_FIELDS = (
     "valor_minimo_b2c",
     # Recebimentos de carga (23/10/2026): franquia e valor por recebimento acima dela.
     "franquia_recebimentos", "valor_recebimento",
-    # SKUs cadastrados (30/11/2026): franquia e valor por SKU acima dela.
+    # SKUs com saldo (30/11/2026): franquia e valor por SKU acima dela.
     "franquia_skus", "valor_sku_adicional",
 )
 
-# Primeiro mês em que a cobrança por SKU cadastrado vale (decisão do dono).
+# Primeiro mês em que a cobrança por SKU vale (decisão do dono).
 # Meses anteriores não cobram, mesmo em aberto.
 SKU_CHARGE_START = "2026-11"
 
@@ -287,34 +287,36 @@ def receipts_charge(params: dict, qtd: int) -> dict:
             "adicional": r2(max(0, int(qtd) - franquia) * valor)}
 
 
-# ── SKUs cadastrados ─────────────────────────────────────────────────────────
+# ── SKUs com saldo ───────────────────────────────────────────────────────────
 
 def skus_apply(ref_month: str) -> bool:
     return ref_month >= SKU_CHARGE_START
 
 
 def count_billable_skus(db: Session, seller_ids: Optional[list[int]] = None) -> dict[int, int]:
-    """{seller_id: nº de SKUs cobráveis} AGORA: produto ativo no cadastro e não
-    descontinuado (com ou sem saldo; insumo conta). Seller sem nenhum não aparece.
+    """{seller_id: nº de SKUs cobráveis} AGORA: saldo diferente de zero na posição
+    de estoque (positivo ou negativo) e não descontinuado. Não olha o cadastro de
+    produtos. Seller sem nenhum não aparece.
 
-    É a mesma contagem da coluna "SKUs" da tela de Sellers. Não há histórico:
-    mês aberto usa o número do momento e o fechamento congela.
+    Regra do dono desde 01/12/2026 (antes contava produtos cadastrados). É a mesma
+    contagem da coluna "SKUs" da tela de Sellers. Vale o saldo do momento: mês
+    aberto usa o de agora e o fechamento congela.
     """
     discontinued = (
         db.query(models.DiscontinuedSku.id)
         .filter(
-            models.DiscontinuedSku.seller_id == models.Product.seller_id,
-            models.DiscontinuedSku.sku == models.Product.sku,
+            models.DiscontinuedSku.seller_id == models.StockPosition.seller_id,
+            models.DiscontinuedSku.sku == models.StockPosition.sku,
         )
         .exists()
     )
     q = (
-        db.query(models.Product.seller_id, func.count(models.Product.id))
-        .filter(models.Product.active == True, ~discontinued)  # noqa: E712
+        db.query(models.StockPosition.seller_id, func.count(models.StockPosition.id))
+        .filter(models.StockPosition.current_stock != 0, ~discontinued)
     )
     if seller_ids is not None:
-        q = q.filter(models.Product.seller_id.in_(seller_ids or [-1]))
-    return {sid: int(n) for sid, n in q.group_by(models.Product.seller_id).all()}
+        q = q.filter(models.StockPosition.seller_id.in_(seller_ids or [-1]))
+    return {sid: int(n) for sid, n in q.group_by(models.StockPosition.seller_id).all()}
 
 
 def skus_charge(params: dict, qtd: int) -> dict:
@@ -565,7 +567,7 @@ def _fatura(params, soma_b2c, soma_b2b, cubagem, valor_segurado, adjustments,
         "subtotal_b2b": r2(subtotal_b2b),
         # Recebimentos de carga: linha PROPRIA no total (nao entra nos subtotais B2C/B2B).
         "recebimentos": receb,
-        # SKUs cadastrados: outra linha própria, também fora dos subtotais.
+        # SKUs com saldo: outra linha própria, também fora dos subtotais.
         "skus": sk,
         "total_geral": r2(subtotal_b2c + subtotal_b2b + receb["adicional"] + sk["adicional"]),
         "floor_b2c": r2(floor),
@@ -628,7 +630,7 @@ def freeze(db: Session, closing: models.BillingMonthlyClosing, computed: dict) -
     closing.n_recebimentos = int(rc.get("qtd") or 0)
     closing.t_recebimentos = float(rc.get("adicional") or 0.0)
     closing.recebimentos_json = json.dumps(computed.get("recebimentos_list") or [], ensure_ascii=False)
-    # SKUs cadastrados: nulo quando o mês não tem a cobrança.
+    # SKUs com saldo: nulo quando o mês não tem a cobrança.
     sk = f.get("skus") or {}
     aplica = bool(computed.get("skus_aplica"))
     closing.n_skus = int(sk.get("qtd") or 0) if aplica else None

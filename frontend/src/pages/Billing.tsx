@@ -589,7 +589,7 @@ export default function BillingPage() {
                   (ex.: franquia 4 → cobra do 5º). Valor 0 = sem cobrança.
                 </p>
               </ParamGroup>
-              <ParamGroup title="SKUs cadastrados">
+              <ParamGroup title="SKUs com saldo">
                 <NumRow label="Franquia de SKUs (inclusos / mês)" v={draft.params.franquia_skus} onChange={v => setParam('franquia_skus', v)} int />
                 <NumRow label="Valor por SKU adicional (R$)" v={draft.params.valor_sku_adicional} onChange={v => setParam('valor_sku_adicional', v)} />
                 {payload.skus_aplica ? (
@@ -602,8 +602,9 @@ export default function BillingPage() {
                   </p>
                 )}
                 <p className="text-[11px] text-t4">
-                  Conta SKUs ativos e não descontinuados. Cobra só o que passar da franquia (ex.: franquia 500 →
-                  cobra do 501º). Mês aberto usa o número atual; fechar congela. Valor 0 = sem cobrança.
+                  Conta SKUs com saldo diferente de zero (positivo ou negativo), sem os descontinuados. Cobra só o
+                  que passar da franquia (ex.: franquia 500 → cobra do 501º). Vale o saldo do dia do fechamento;
+                  mês aberto mostra o atual. Valor 0 = sem cobrança.
                 </p>
               </ParamGroup>
               <ParamGroup title="Classificação B2C × B2B">
@@ -1369,7 +1370,7 @@ function ReceiptsTab({ refMonth, onOpen }: { refMonth: string; onOpen: (sid: num
 }
 
 // ── Aba "SKUs" (30/11/2026) ─────────────────────────────────────────────────
-// SKUs cadastrados e adicional do mês, por seller. Mês fechado lê o snapshot
+// SKUs com saldo e adicional do mês, por seller. Mês fechado lê o snapshot
 // congelado; mês aberto usa a contagem de agora. O cálculo vem do servidor.
 function SkusTab({ refMonth, onOpen }: { refMonth: string; onOpen: (sid: number) => void }) {
   const { data, isLoading, error } = useQuery(['billing-skus', refMonth], () =>
@@ -1390,8 +1391,8 @@ function SkusTab({ refMonth, onOpen }: { refMonth: string; onOpen: (sid: number)
   return (
     <div className="space-y-3">
       <p className="text-xs text-t4">
-        Conta SKUs ativos e não descontinuados. Adicional = (SKUs − franquia) × valor, quando positivo.
-        Mês aberto mostra o número de agora; mês fechado, o congelado.
+        Conta SKUs com saldo diferente de zero (positivo ou negativo), sem os descontinuados. Adicional =
+        (SKUs − franquia) × valor, quando positivo. Mês aberto usa o saldo de agora; mês fechado, o congelado.
       </p>
       <div className="flex flex-wrap items-center gap-4 text-xs text-t3">
         <span><strong className="text-t1">{(data?.total_qtd ?? 0).toLocaleString('pt-BR')}</strong> SKU(s)</span>

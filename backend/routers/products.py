@@ -1659,7 +1659,7 @@ def list_sellers(
     sellers = sellers.order_by(models.Seller.trade_name).all()
 
     # Enriquece com contagem de SKUs e SKUs com estoque (queries otimizadas com GROUP BY)
-    # Mesma contagem da cobrança por SKU (30/11/2026): ativos e não descontinuados.
+    # "SKUs" = mesma contagem da cobrança por SKU: saldo != 0 e não descontinuado.
     sku_totals = billing_calc.count_billable_skus(db)
     # "Estoque" também ignora descontinuado, para não ficar maior que "SKUs".
     discontinued = (

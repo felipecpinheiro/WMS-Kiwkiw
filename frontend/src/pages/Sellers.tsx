@@ -798,7 +798,7 @@ export default function SellersPage() {
                   </p>
                 </div>
                 <div className="rounded-lg border border-line p-2">
-                  <div className="text-[11px] font-semibold text-t2 mb-1">SKUs cadastrados</div>
+                  <div className="text-[11px] font-semibold text-t2 mb-1">SKUs com saldo</div>
                   <div className="grid grid-cols-2 gap-3">
                     <div>
                       <label className="block text-xs text-t3 mb-1">Franquia de SKUs (inclusos / mês)</label>
@@ -814,8 +814,8 @@ export default function SellersPage() {
                     </div>
                   </div>
                   <p className="text-[11px] text-t4 mt-1">
-                    Conta os SKUs ativos e não descontinuados (a coluna SKUs desta tela); cobra só o que passar
-                    da franquia, a partir de 11/2026. Valor 0 = sem cobrança.
+                    Conta os SKUs com saldo diferente de zero, sem os descontinuados (a coluna SKUs desta tela),
+                    no dia do fechamento; cobra só o que passar da franquia, a partir de 11/2026. Valor 0 = sem cobrança.
                   </p>
                 </div>
                 <div className="grid grid-cols-2 gap-3 pt-1">

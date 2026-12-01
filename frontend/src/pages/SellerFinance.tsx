@@ -270,7 +270,7 @@ function ParametrosMes({ payload }: { payload: any }) {
     rows.push(['Valor por recebimento acima da franquia', brl(pr.valor_recebimento)]);
   }
   if (payload.skus_aplica) {
-    rows.push(['Franquia de SKUs cadastrados', String(pr.franquia_skus ?? 0)]);
+    rows.push(['Franquia de SKUs com saldo', String(pr.franquia_skus ?? 0)]);
     rows.push(['Valor por SKU acima da franquia', brl(pr.valor_sku_adicional)]);
   }
   return (
@@ -441,7 +441,7 @@ export default function SellerFinanceTab({ sellerId }: { sellerId: number }) {
                   b2c={payload.fatura.recebimentos.adicional} b2b={null} />
               )}
               {payload.fatura.skus && payload.fatura.skus.adicional > 0 && (
-                <FatRow label={`SKUs cadastrados acima da franquia (${payload.fatura.skus.qtd} SKUs)`}
+                <FatRow label={`SKUs com saldo acima da franquia (${payload.fatura.skus.qtd} SKUs)`}
                   b2c={payload.fatura.skus.adicional} b2b={null} />
               )}
             </div>

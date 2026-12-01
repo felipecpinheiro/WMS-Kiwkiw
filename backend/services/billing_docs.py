@@ -127,7 +127,7 @@ def invoice_pdf_bytes(p: dict) -> bytes:
         par_rows.append(["Franquia de recebimentos de carga", str(pr["franquia_recebimentos"]),
                          "Valor por recebimento acima", brl(pr.get("valor_recebimento"))])
     if p.get("skus_aplica"):
-        par_rows.append(["Franquia de SKUs cadastrados", str(pr.get("franquia_skus") or 0),
+        par_rows.append(["Franquia de SKUs com saldo", str(pr.get("franquia_skus") or 0),
                          "Valor por SKU acima", brl(pr.get("valor_sku_adicional"))])
     el.append(Paragraph("Parâmetros do mês", h2))
     t = Table([[Paragraph(c, cell) for c in r] for r in par_rows],
@@ -157,7 +157,7 @@ def invoice_pdf_bytes(p: dict) -> bytes:
         fin_rows.append([f"Recebimentos de carga ({_rc.get('qtd')} no mês)", brl(_rc["adicional"]), "—"])
     _sk = f.get("skus") or {}
     if _sk.get("adicional"):
-        fin_rows.append([f"SKUs cadastrados acima da franquia ({_sk.get('qtd')} SKUs)",
+        fin_rows.append([f"SKUs com saldo acima da franquia ({_sk.get('qtd')} SKUs)",
                          brl(_sk["adicional"]), "—"])
     fin_rows.append(["TOTAL GERAL", brl(f["total_geral"]), ""])
     ft = Table(fin_rows, colWidths=[8.0 * cm, 4.6 * cm, 4.6 * cm])
@@ -295,7 +295,7 @@ def invoice_xlsx_bytes(p: dict) -> bytes:
         ("Franquia de recebimentos de carga", pr.get("franquia_recebimentos") or 0),
         ("Valor por recebimento acima da franquia (R$)", pr.get("valor_recebimento") or 0),
     ] if "franquia_recebimentos" in pr else []) + ([
-        ("Franquia de SKUs cadastrados", pr.get("franquia_skus") or 0),
+        ("Franquia de SKUs com saldo", pr.get("franquia_skus") or 0),
         ("Valor por SKU acima da franquia (R$)", pr.get("valor_sku_adicional") or 0),
     ] if p.get("skus_aplica") else []):
         ws.cell(r, 1, k)
@@ -327,7 +327,7 @@ def invoice_xlsx_bytes(p: dict) -> bytes:
         ("Subtotal", f["subtotal_b2c"], f["subtotal_b2b"]),
     ] + ([("Recebimentos de carga", f["recebimentos"]["adicional"], None)]
          if (f.get("recebimentos") or {}).get("adicional") else []) + (
-        [(f"SKUs cadastrados acima da franquia ({f['skus'].get('qtd')} SKUs)", f["skus"]["adicional"], None)]
+        [(f"SKUs com saldo acima da franquia ({f['skus'].get('qtd')} SKUs)", f["skus"]["adicional"], None)]
         if (f.get("skus") or {}).get("adicional") else []) + [
         ("TOTAL GERAL", f["total_geral"], None),
     ]:

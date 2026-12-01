@@ -586,8 +586,8 @@ class BillingSellerParams(Base):
     # 0 e 0 = sem cobranca.
     franquia_recebimentos = Column(Integer, default=0, nullable=False)
     valor_recebimento = Column(Float, default=0.0, nullable=False)
-    # SKUs cadastrados (30/11/2026): cobra `valor_sku_adicional` por SKU ativo e não
-    # descontinuado ACIMA de `franquia_skus`. 0 e 0 = sem cobranca.
+    # SKUs com saldo (30/11/2026): cobra `valor_sku_adicional` por SKU com saldo != 0 e
+    # nao descontinuado ACIMA de `franquia_skus`. 0 e 0 = sem cobranca.
     franquia_skus = Column(Integer, default=0, nullable=False)
     valor_sku_adicional = Column(Float, default=0.0, nullable=False)
     manuseio_b2b = Column(Float, default=0.0, nullable=False)
@@ -660,8 +660,8 @@ class BillingMonthlyClosing(Base):
     # 0 e 0 = sem cobranca.
     franquia_recebimentos = Column(Integer, default=0, nullable=False)
     valor_recebimento = Column(Float, default=0.0, nullable=False)
-    # SKUs cadastrados (30/11/2026): cobra `valor_sku_adicional` por SKU ativo e não
-    # descontinuado ACIMA de `franquia_skus`. 0 e 0 = sem cobranca.
+    # SKUs com saldo (30/11/2026): cobra `valor_sku_adicional` por SKU com saldo != 0 e
+    # nao descontinuado ACIMA de `franquia_skus`. 0 e 0 = sem cobranca.
     franquia_skus = Column(Integer, default=0, nullable=False)
     valor_sku_adicional = Column(Float, default=0.0, nullable=False)
     manuseio_b2b = Column(Float, default=0.0, nullable=False)
@@ -701,7 +701,7 @@ class BillingMonthlyClosing(Base):
     n_recebimentos = Column(Integer, nullable=True)
     t_recebimentos = Column(Float, nullable=True)
     recebimentos_json = Column(Text, nullable=True)
-    # SKUs cadastrados (30/11/2026): quantidade e adicional congelados ao fechar.
+    # SKUs com saldo (30/11/2026): quantidade e adicional congelados ao fechar.
     # Nulo = fechamento sem essa cobranca (anterior a regra ou mes antes de 11/2026).
     n_skus = Column(Integer, nullable=True)
     t_skus = Column(Float, nullable=True)

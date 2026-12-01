@@ -69,7 +69,7 @@ ok; conferência na tela (escuro, desktop e celular) das duas visões. Script **
 
 ## Mudanças Recentes — 01/12/2026 (2ª leva) — Nova tela de bipagem, pesquisa de notas, data do envio e fim das fotos
 
-**Commit `d21aded7`, só local — sem push em 01/12/2026.** Mexe em `Scanner.tsx`, `Handling.tsx`,
+**Commits `d21aded7` e `487ab9d6`, push na `main` em 01/12/2026** (junto do `39fe2d66`, de outra frente: SKUs não bipados). Mexe em `Scanner.tsx`, `Handling.tsx`,
 `Products.tsx`, `InterruptReasonModal.tsx`, `api.ts`, `routers/products.py` e `routers/scanning.py`.
 **Sem tabela, coluna ou migração.** Vale para **todos os cargos internos**, saída e entrada.
 Medido em tela 1366×650 e 1920×950 (área útil do navegador).
@@ -104,7 +104,7 @@ Medido em tela 1366×650 e 1920×950 (área útil do navegador).
 
 ### Pendências
 
-- **Não publicado.** Publicar fora do horário de bipagem; pedir F5 (aba aberta continua na versão antiga). Servidor e tela mudam juntos.
+- **Publicado em 01/12/2026** (push na `main`, deploy automático; não conferido na hora). Quem estava com a aba aberta continua na versão antiga até apertar F5. Servidor e tela mudam juntos.
 - **Apagar a foto de 1 produto em produção** (B2 Mamy, `LIVRO-1-UNICO-0`, produto 17864, `photo_url` = `/media/products/product_17864.jpeg`), com confirmação — não tem volta sem backup.
 - **Leitor físico não testado**, nem o acesso como operador.
 - Bipe **errado** só aparece no log após o próximo refresh (até 30 s); o certo aparece na hora. Já era assim.

@@ -24,7 +24,40 @@ Este projeto está em fase de testes ativos com pessoas reais. Qualquer mudança
 
 ---
 
+## Mudanças Recentes — 01/12/2026 — Cobrança por SKU passa a contar SALDO diferente de zero
+
+**Commit `ab57886c`, push na `main` em 01/12/2026.** Substitui só a **contagem** da seção de 30/11 (abaixo). **Sem migração.**
+Vale para **todos os sellers**.
+
+| Ponto | Regra |
+|---|---|
+| O que conta | SKU em `stock_positions` com `current_stock != 0` (**positivo ou negativo**), **sem os descontinuados**. Não olha o cadastro de produtos |
+| Quando | Saldo do **dia do fechamento** (decisão do dono; saldo do último dia do mês foi recusado). Mês aberto mostra o de agora; reabrir reconta |
+| Tela Sellers | Coluna **SKUs** = número cobrado; **Estoque** continua só os positivos (regra de cor inalterada) |
+| Detalhe | Só a quantidade, sem lista de SKUs |
+| Textos | "SKUs cadastrados" virou **"SKUs com saldo"** (telas, Portal, PDF, Excel) |
+
+Fórmula, início em 11/2026, linha própria na fatura, Consolidado, aba SKUs e visão do seller:
+iguais à seção de 30/11. Mês já fechado não muda.
+
+| Situação | Armadilha | Como evitar |
+|---|---|---|
+| Fechar um mês dias depois | As movimentações do mês seguinte mudam a quantidade | Fechar logo na virada do mês |
+| Saldo da tela diferente das movimentações | A contagem usa a **tela** (`stock_positions`). Em 01/12 havia SKUs divergentes (CASA MARQUEZ: 9 com saldo na tela e movimentações somando zero) | Conferir antes de preencher a regra do seller |
+
+Na produção em 01/12 (só leitura): 58 sellers ativos somam **5.243** SKUs (eram 19.841); AVA 978.
+
+**Testes:** 102 verificações E2E em **SQLite e PostgreSQL**, fechamento feito pela regra antiga
+intacto no código novo (reabrir usa a nova), as 147 do inbound, `tmp_test_billing_receipts.py` 44/2
+(as 2 já conhecidas). `tsc --noEmit` ok; conferência na tela com dados fictícios (admin e seller).
+Scripts **não versionados**.
+
+---
+
 ## Mudanças Recentes — 30/11/2026 — Cobrança por SKU cadastrado acima da franquia
+
+> ⚠️ **Em 01/12/2026 a CONTAGEM mudou** (seção acima): onde diz "produto ativo" / "SKUs
+> cadastrados", vale o saldo diferente de zero.
 
 **Commit `f732b6e2`, push na `main` em 30/11/2026.** Mesma ideia do recebimento de carga. **Sem tabela nova**; colunas
 `franquia_skus` e `valor_sku_adicional` (`billing_seller_params` e `billing_monthly_closings`) e

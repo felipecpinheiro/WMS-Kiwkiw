@@ -24,6 +24,55 @@ Este projeto está em fase de testes ativos com pessoas reais. Qualquer mudança
 
 ---
 
+## Mudanças Recentes — 01/12/2026 (2ª leva) — Nova tela de bipagem, pesquisa de notas, data do envio e fim das fotos
+
+**Commit `d21aded7`, só local — sem push em 01/12/2026.** Mexe em `Scanner.tsx`, `Handling.tsx`,
+`Products.tsx`, `InterruptReasonModal.tsx`, `api.ts`, `routers/products.py` e `routers/scanning.py`.
+**Sem tabela, coluna ou migração.** Vale para **todos os cargos internos**, saída e entrada.
+Medido em tela 1366×650 e 1920×950 (área útil do navegador).
+
+| Ponto | Regra |
+|---|---|
+| Fotos | **Saíram** do Scanner, do quadro de interrupção, do cadastro de Produtos e a rota `POST /cadastros/products/{id}/photo` foi removida. Só 1 de 21.504 produtos tinha foto. **A coluna `products.photo_url` continua no banco, sem uso**, e as respostas da API ainda a devolvem (sempre nula) |
+| Produtos | Quadrinhos sem foto: 3 colunas na tela 1366, 4 no Full HD. Nome inteiro, SKU, código de barras completo, quantidade e aviso de lote. O primeiro da fila ganha borda roxa, **sem etiqueta "EM CURSO"**. Ordem de antes: o que já foi bipado sobe |
+| Completos | **Linha fina** no fim da lista. **Na entrada, produto com sobra volta a ser quadrinho no topo** com "+N" |
+| Lista | Volta ao topo a cada bipe |
+| Topo | Altura **constante** (`min-h` 234 px) em saída, entrada, consulta e "aguardando": campo de leitura e log não pulam. Aviso do bipe ao lado do campo (erro em vermelho forte, até 3 linhas). Selo da caixa (N.A, sugerida ou escolhida) ao lado do nome do cliente. Caixas em **duas linhas** de 28 px: 1 a Saco de Embarque, e as próprias com o nome inteiro |
+| Log | Tabela (hora, SKU, nota, primeiro nome do operador, motivo do erro), termina na altura do botão Bipar. 300 px na tela 1366 (as caixas só cabem em uma linha com isso), 430 no Full HD |
+| Coluna das notas | 240 px. Seller, data do envio, "Sessão #N", barra e **"X de Y notas feitas"** (interrompida conta como feita, igual ao Manuseios e ao botão Feitas). Com vários sellers mostra "N sellers" e o nome volta em cada nota |
+| Pesquisa | Campo "Número da nota": acha por **qualquer parte do número** e, sem dizer, pelo **nome do cliente** (sem acento). Filtra enquanto digita; **Enter só filtra**; clicar abre. Acha também as notas escondidas pelos filtros, com aviso. Limpa ao abrir a nota |
+| Cursor | Volta ao campo do leitor com **Esc**, ao abrir a nota e após **8 s** parado. Botões da coluna devolvem o foco ao leitor |
+| Leitura na pesquisa | Chave de 44 dígitos, ou código de produto **da NF aberta** que **não** seja parte de nenhum número de NF, vira bipagem e limpa a pesquisa. Código curto ("09") continua sendo pesquisa, para não registrar bipe sem querer |
+| Filtros | Botões Todas / Falta / Feitas e botão **Filtros** (esconder SKU e, para o admin, "Só NFs inativas") com contador |
+| Data | Selo roxo `dd/mm/aa` com a data do **envio** do arquivo, no card do Manuseios (nas 3 colunas, **sem a hora**) e no alto da coluna da bipagem. Sai de `session_date`, que o servidor já devolvia; é cortada do texto, **nunca passa por `Date`** (fuso). Em 979 sessões de 60 dias a data da sessão nunca diferiu da do envio |
+| Inativada / descontinuada | Ler a etiqueta de NF **inativada**, ou a NF abrir inativada ou com SKU descontinuado durante a bipagem, **só avisa** e continua na bipagem (antes saía para o Manuseios após 2,5 s) |
+| Cancelada | Etiqueta de NF **cancelada** passa a ser barrada (`blocked_reason="cancelled"`, título "NF cancelada"). Antes o servidor abria e a tela mostrava "Pedido aberto" em verde. Em upload duplicado na mesma sessão, `open-by-nfe` **prefere a cópia não cancelada** |
+
+### Armadilhas
+
+| Situação | Armadilha | Como evitar |
+|---|---|---|
+| Alargar a coluna das notas ou o log | Acima de ~200 px de coluna (log 350) os botões de caixa quebram em duas linhas e o topo cresce | Conferir o topo (193 → 234 px com as duas linhas) em tela 1366 |
+| Nova NF clicável que o filtro de SKU esconde | A pesquisa a alcança; `open-by-nfe` já marcaria a abertura no servidor antes de a tela recusar | `handleListOpen` barra antes de chamar o servidor |
+| Contar nota "feita" | `completed` sozinho diverge do Manuseios e do botão Feitas | `completed` **ou** `interrupted` |
+| Datas no frontend | `new Date('2026-12-01')` vira dia 30 em fuso negativo | Cortar a string `AAAA-MM-DD` |
+| Tema claro | `text-violet-200` e `bg-violet-900/30` ficam ilegíveis | Usar `text-brand` e `bg-brand-soft` |
+| Medir "quantos cabem" | Janela de 650 de altura é a área útil de uma tela 1366×768 com navegador; medir com 768 engana | Medir 1366×650 e 1920×950 |
+
+### Pendências
+
+- **Não publicado.** Publicar fora do horário de bipagem; pedir F5 (aba aberta continua na versão antiga). Servidor e tela mudam juntos.
+- **Apagar a foto de 1 produto em produção** (B2 Mamy, `LIVRO-1-UNICO-0`, produto 17864, `photo_url` = `/media/products/product_17864.jpeg`), com confirmação — não tem volta sem backup.
+- **Leitor físico não testado**, nem o acesso como operador.
+- Bipe **errado** só aparece no log após o próximo refresh (até 30 s); o certo aparece na hora. Já era assim.
+
+**Testes:** `tsc --noEmit` e `vite build` ok; 9 verificações de `open-by-nfe` em SQLite descartável
+(cancelada por etiqueta, número e clique, cópia válida preferida, normal, concluída, chave
+desconhecida); conferência na tela com os dados da cópia local de produção (saída, entrada,
+consulta, claro e escuro, 1366 e 1920). Scripts **não versionados**.
+
+---
+
 ## Mudanças Recentes — 01/12/2026 — Cobrança por SKU passa a contar SALDO diferente de zero
 
 **Commit `ab57886c`, push na `main` em 01/12/2026.** Substitui só a **contagem** da seção de 30/11 (abaixo). **Sem migração.**

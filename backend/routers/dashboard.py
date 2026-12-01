@@ -750,9 +750,28 @@ def seller_dashboard(
     ]
     interrupt_reason_map = interrupt_reasons_for(db, interrupted_ids)
 
+    # SKU sem leitura de codigo de barras: NF concluida pela regra (closed_order)
+    # ganha asterisco + motivo. Uma consulta agrupada; NF interrompida e depois
+    # forcada a concluir NAO tem closed_order, entao nao ganha asterisco.
+    completed_ids = [
+        o.id for o in recent_orders
+        if (o.status.value if hasattr(o.status, 'value') else o.status) == "completed"
+    ]
+    asterisk_ids = set()
+    if completed_ids:
+        asterisk_ids = {
+            r[0] for r in db.query(models.UnscannedSkuEvent.order_id).filter(
+                models.UnscannedSkuEvent.order_id.in_(completed_ids),
+                models.UnscannedSkuEvent.closed_order == True,  # noqa: E712
+            ).distinct().all()
+        }
+        for oid, msg in interrupt_reasons_for(db, list(asterisk_ids)).items():
+            interrupt_reason_map[oid] = msg
+
     orders_list = [
         {
             "id": o.id,
+            "unscanned_asterisk": o.id in asterisk_ids,
             "nf_number": o.nf_number,
             "customer_name": o.customer_name,
             "carrier": o.carrier,

@@ -24,6 +24,49 @@ Este projeto está em fase de testes ativos com pessoas reais. Qualquer mudança
 
 ---
 
+## Mudanças Recentes — 01/12/2026 (3ª leva) — "SKUs não bipados" no Portal + conclusão de NF com SKU sem leitura
+
+**Sem commit e sem push** (aguarda o dono). Tabela nova `unscanned_sku_events` (nasce pelo `create_all`),
+migração/carga idempotente em `run_light_migrations`. Só **saída**; a entrada continua sem interromper.
+**Estoque e faturamento não mudam** (a baixa é na importação).
+
+| Ponto | Regra |
+|---|---|
+| Regra de conclusão | `POST /scanning/interrupt`: se **todos** os motivos são "Código de barras sem leitura" e/ou "Produto sem código de barras" **e** o restante da NF (SKU a SKU, `max(0, esperado − bipado)`) é **exatamente** o dos SKUs marcados, e é > 0, a NF vira **COMPLETED** (não INTERRUPTED). Vale com nada bipado |
+| Caixa | **Obrigatória sempre** nesse caminho (400 "Selecione a caixa antes de concluir."). Fora dele a regra antiga (só se algo foi bipado) |
+| Estado terminal | NF cancelada/inativa/concluída/interrompida: comportamento antigo, **sem** regra e **sem** eventos |
+| Marcador | `ScanningLog sku='INTERRUPT'` + texto **continuam sendo gravados** mesmo concluída (alimentam "Pedidos Interrompidos" da Auditoria e o motivo no Portal). AuditLog ação `CONCLUDE_UNSCANNED`; resposta traz `concluded: true` |
+| Eventos | Um por SKU marcado com restante > 0 e por tipo (`SEM_LEITURA` / `SEM_CODIGO`), gravados **independente do status final** (inclusive se o operador marcar código de barras + "Falta de SKU"). `UniqueConstraint(order_id, sku, kind)`. `closed_order` = a regra concluiu a NF |
+| Histórico | Carga idempotente (`services/unscanned_backfill.py`) dos marcadores desde 03/11/2026. **Nenhum status em produção muda**: as NFs antigas seguem INTERRUPTED |
+| Portal | Aba **SKUs não bipados** (depois de Meu Estoque): **Por SKU** (todos os produtos ativos e não descontinuados, zero nos sem ocorrência, ordem SKU A–Z) e **Detalhado** (NF × SKU × tipo, sem operador, teto 5.000 + render capado). Piso **03/11/2026**, padrão 7 dias. `GET /seller-unscanned/summary` e `/detail`; client só o próprio seller, admin com `?seller_id=`, manager/operator 403, seller inativo 404 |
+| Não conta | NF cancelada/inativa, SKU descontinuado, seller inativo |
+| Meus Pedidos | `unscanned_asterisk` + `interrupt_reason` só quando o evento tem `closed_order=True`. NF interrompida e depois **forçada** a concluir **não** ganha asterisco |
+| Telas internas | Sem mudança. CSV "Status das NFs" mostra a NF como Concluída **sem** motivo (decisão do dono) |
+| Correção de passagem | `interrupt_order` agora faz `db.flush()` antes de recontar `completed_orders` da sessão (autoflush desligado: a contagem não enxergava a NF recém-mudada) |
+
+### Armadilhas
+
+| Situação | Armadilha | Como evitar |
+|---|---|---|
+| Texto do motivo cortado | A sobra "… e mais N SKUs" vem **colada ao último SKU** (`A, B … e mais 3 SKUs`) | O parser corta em `" … e mais "` antes de separar por `", "` |
+| Contar o restante pelo total | Mesmo erro do progresso da entrada: sobra de um SKU compensa falta de outro | Sempre SKU a SKU, com `_expected_by_sku`/`_scanned_by_sku` |
+| Asterisco por "concluída com marcador" | Force-complete de NF interrompida passaria a ter asterisco | Usar `closed_order` do evento |
+| Lista de motivos | `UNSCANNED_KIND_BY_CODE` (scanning.py) e `REASONS`/`BARCODE_CODES` do `InterruptReasonModal.tsx` precisam bater com `INTERRUPT_REASONS` | Mudar juntos |
+
+**Números com cópia local da produção (01/12/2026):** 142 marcadores lidos, **217 eventos** (91 `SEM_CODIGO`,
+126 `SEM_LEITURA`), 142 NFs, 67 pares seller+SKU, 0 SKU sem casar, 2ª execução cria 0. Eram 218 pares NF×SKU
+no texto; **1 não vira evento** por já estar totalmente bipado (regra "marcado totalmente bipado não gera evento").
+Das 142 NFs, 141 só de código de barras e 1 com outro motivo junto.
+
+**Testes:** 54 verificações E2E em **SQLite e PostgreSQL** (conclusão, caixa, nada bipado, outros motivos,
+item fora dos marcados, SKU repetido, já bipado, clique duplo, estado terminal, entrada, isolamento, 403,
+descontinuado/cancelado/inativo, asterisco, forçada sem asterisco, migração 2×). `tsc --noEmit` e `vite build`
+ok; conferência na tela (escuro, desktop e celular) das duas visões. Script **não versionado**.
+**Sem teste:** tema claro, quadro de interrupção e toast do Scanner na tela, asterisco em Meus Pedidos na tela
+(sem NF concluída pela regra nos dados), leitor físico.
+
+---
+
 ## Mudanças Recentes — 01/12/2026 (2ª leva) — Nova tela de bipagem, pesquisa de notas, data do envio e fim das fotos
 
 **Commit `d21aded7`, só local — sem push em 01/12/2026.** Mexe em `Scanner.tsx`, `Handling.tsx`,

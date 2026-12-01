@@ -252,6 +252,35 @@ class DiscontinuedSku(Base):
     __table_args__ = (UniqueConstraint("seller_id", "sku", name="uq_discontinued_seller_sku"),)
 
 
+class UnscannedSkuEvent(Base):
+    """
+    SKU sem leitura de codigo de barras marcado na interrupcao de SAIDA
+    (motivos "Codigo de barras sem leitura" / "Produto sem codigo de barras").
+    Alimenta a aba "SKUs nao bipados" do Portal do seller. kind e texto
+    (SEM_LEITURA / SEM_CODIGO), sem enum nativo por causa do Postgres.
+    closed_order = a regra concluiu a NF (COMPLETED com asterisco no Portal).
+    """
+    __tablename__ = "unscanned_sku_events"
+
+    id = Column(Integer, primary_key=True, index=True)
+    order_id = Column(Integer, ForeignKey("orders.id"), nullable=False)
+    seller_id = Column(Integer, ForeignKey("sellers.id"), nullable=False)
+    sku = Column(String(100), nullable=False)
+    kind = Column(String(20), nullable=False)
+    qty_expected = Column(Integer, nullable=False, default=0)
+    qty_scanned = Column(Integer, nullable=False, default=0)
+    qty_unscanned = Column(Integer, nullable=False, default=0)
+    operator_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    log_id = Column(Integer, ForeignKey("scanning_logs.id"), nullable=True)
+    created_at = Column(DateTime, default=now_brasilia)
+    closed_order = Column(Boolean, nullable=False, default=False)
+
+    __table_args__ = (
+        UniqueConstraint("order_id", "sku", "kind", name="uq_unscanned_order_sku_kind"),
+        Index("ix_unscanned_seller_created", "seller_id", "created_at"),
+    )
+
+
 class Kit(Base):
     """Kits: combinações de SKUs que aparecem como um único produto no ERP."""
     __tablename__ = "kits"

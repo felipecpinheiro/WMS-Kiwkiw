@@ -24,8 +24,8 @@ export interface InterruptReasonPayload {
 }
 
 const REASONS: { code: string; label: string; hint: string; needsSkus: boolean }[] = [
-  { code: 'CODIGO_BARRAS_SEM_LEITURA', label: 'Código de barras sem leitura', hint: 'Etiqueta ilegível, danificada ou que o leitor não consegue ler', needsSkus: true },
-  { code: 'PRODUTO_SEM_CODIGO_BARRAS', label: 'Produto sem código de barras', hint: 'O produto veio sem etiqueta', needsSkus: true },
+  { code: 'CODIGO_BARRAS_SEM_LEITURA', label: 'Código de barras sem leitura', hint: 'O produto tem código, mas o leitor não leu (etiqueta ilegível, danificada ou código diferente do cadastro).', needsSkus: true },
+  { code: 'PRODUTO_SEM_CODIGO_BARRAS', label: 'Produto sem código de barras', hint: 'O produto não tem código para bipar (não veio etiquetado).', needsSkus: true },
   { code: 'FALTA_DE_SKU', label: 'Falta de SKU', hint: 'O SKU não está disponível para separar', needsSkus: true },
   { code: 'PEDIDO_B2B', label: 'Pedido B2B', hint: '', needsSkus: false },
   { code: 'OUTRO', label: 'Outro', hint: 'Descreva o motivo', needsSkus: false },
@@ -74,6 +74,24 @@ export default function InterruptReasonModal({
       if (r.code === 'OUTRO' && !other.trim()) return 'Descreva o motivo em "Outro"';
     }
     return null;
+  })();
+
+  // Regra de conclusão (o servidor é a autoridade): só motivos de código de
+  // barras e o que falta bipar na NF é exatamente o que está marcado.
+  const BARCODE_CODES = ['CODIGO_BARRAS_SEM_LEITURA', 'PRODUTO_SEM_CODIGO_BARRAS'];
+  const willConclude = (() => {
+    if (selected.length === 0 || !selected.every(r => BARCODE_CODES.includes(r.code))) return false;
+    const marked = new Set<string>();
+    selected.forEach(r => (skus[r.code] ?? []).forEach(s => marked.add(s)));
+    const rest: Record<string, number> = {};
+    items.forEach(i => { rest[i.sku] = (rest[i.sku] ?? 0) + i.quantity - i.scanned; });
+    let total = 0, inMarked = 0;
+    Object.entries(rest).forEach(([s, q]) => {
+      const r = Math.max(0, q);
+      total += r;
+      if (marked.has(s)) inMarked += r;
+    });
+    return total > 0 && total === inMarked;
   })();
 
   const submit = () => {
@@ -182,6 +200,9 @@ export default function InterruptReasonModal({
         </div>
 
         <div className="p-5 pt-3 border-t border-line-soft">
+          {willConclude && !missing && (
+            <p className="text-xs text-ok mb-2">Esta NF será concluída (não interrompida). Selecione a caixa antes de confirmar.</p>
+          )}
           <p className="text-xs text-bad min-h-[1rem] mb-2">{missing ?? ''}</p>
           <div className="flex gap-2">
             <button
@@ -195,7 +216,7 @@ export default function InterruptReasonModal({
               disabled={!!missing || submitting}
               className="flex-1 py-2.5 text-sm font-semibold text-warn border border-warn/40 rounded-xl hover:bg-orange-500/10 transition disabled:opacity-40 disabled:cursor-not-allowed"
             >
-              {confirmLabel}
+              {willConclude ? 'Concluir (SKU sem leitura)' : confirmLabel}
             </button>
           </div>
         </div>

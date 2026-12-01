@@ -84,6 +84,13 @@ INTERRUPT_REASONS = {
 }
 
 
+# Motivos de codigo de barras -> tipo do evento do Portal (SKUs nao bipados)
+UNSCANNED_KIND_BY_CODE = {
+    "CODIGO_BARRAS_SEM_LEITURA": "SEM_LEITURA",
+    "PRODUTO_SEM_CODIGO_BARRAS": "SEM_CODIGO",
+}
+
+
 def compose_interrupt_reason(order, reasons, other_text) -> str:
     """
     Valida a escolha do operador e devolve o texto gravado/mostrado ao seller,
@@ -1332,6 +1339,48 @@ def interrupt_order(
             detail="Selecione a caixa antes de interromper.",
         )
 
+    # ── SKU sem leitura de código de barras (Dez/2026) ──────────────────────────
+    # Se SÓ há motivos de código de barras e o que falta bipar na NF é
+    # exatamente o que está marcado, a NF é CONCLUÍDA (asterisco no Portal).
+    # NF em estado terminal mantém o comportamento antigo (sem regra, sem eventos).
+    _terminal = order.status in (
+        models.OrderStatus.CANCELLED, models.OrderStatus.INACTIVE,
+        models.OrderStatus.COMPLETED, models.OrderStatus.INTERRUPTED,
+    )
+    unscanned_plan = []   # [(sku, kind, esperado, bipado, restante)]
+    conclude = False
+    if not _terminal:
+        expected_map = _expected_by_sku(order)
+        scanned_map = _scanned_by_sku(order, db)
+        marked = {}  # sku -> [kind]
+        for r in request.reasons or []:
+            kind = UNSCANNED_KIND_BY_CODE.get((r.code or "").strip())
+            if not kind:
+                continue
+            for s in r.skus or []:
+                s = (s or "").strip()
+                if s and kind not in marked.setdefault(s, []):
+                    marked[s].append(kind)
+
+        def _rest(s):
+            return max(0, int(expected_map.get(s, 0)) - int(scanned_map.get(s, 0)))
+
+        for s, kinds in marked.items():
+            if _rest(s) > 0:
+                for k in kinds:
+                    unscanned_plan.append((
+                        s, k, int(expected_map.get(s, 0)),
+                        int(scanned_map.get(s, 0)), _rest(s),
+                    ))
+        only_barcode = all(
+            (r.code or "").strip() in UNSCANNED_KIND_BY_CODE for r in (request.reasons or [])
+        )
+        total_rest = sum(_rest(s) for s in expected_map)
+        marked_rest = sum(_rest(s) for s in marked)
+        conclude = only_barcode and total_rest > 0 and total_rest == marked_rest
+        if conclude and not order.box_used:
+            raise HTTPException(status_code=400, detail="Selecione a caixa antes de concluir.")
+
     # Registra interrupção no log de bipagem
     log = models.ScanningLog(
         session_id=request.session_id,
@@ -1344,13 +1393,35 @@ def interrupt_order(
         error_message=reason,
     )
     db.add(log)
+    db.flush()
 
-    # Muda status para INTERRUPTED (carimbo definitivo — não volta para PENDING)
-    order.status = models.OrderStatus.INTERRUPTED
+    # Eventos do Portal "SKUs não bipados" — mesma transação; a unicidade
+    # (order, sku, kind) evita duplicar em clique duplo.
+    if unscanned_plan:
+        existing = {
+            (e.sku, e.kind) for e in db.query(models.UnscannedSkuEvent).filter(
+                models.UnscannedSkuEvent.order_id == order.id
+            ).all()
+        }
+        for s, k, exp, scn, rest in unscanned_plan:
+            if (s, k) in existing:
+                continue
+            db.add(models.UnscannedSkuEvent(
+                order_id=order.id, seller_id=order.seller_id, sku=s, kind=k,
+                qty_expected=exp, qty_scanned=scn, qty_unscanned=rest,
+                operator_id=request.operator_id, log_id=log.id,
+                created_at=now_brasilia(), closed_order=conclude,
+            ))
+
+    # Muda status: INTERRUPTED (carimbo definitivo) ou COMPLETED pela regra acima
+    order.status = (
+        models.OrderStatus.COMPLETED if conclude else models.OrderStatus.INTERRUPTED
+    )
 
     # ── Atualiza contador completed_orders da sessão ────────────────────────────
     # Igual ao fluxo de conclusão normal: recontamos para incluir interrupted.
     if order.session_id:
+        db.flush()  # autoflush desligado: sem isso a contagem não enxerga o status novo
         session = db.query(models.PickingSession).filter(
             models.PickingSession.id == order.session_id
         ).first()
@@ -1373,9 +1444,9 @@ def interrupt_order(
     audit = models.AuditLog(
         entity_type="Order",
         entity_id=order.id,
-        action="INTERRUPT",
+        action="CONCLUDE_UNSCANNED" if conclude else "INTERRUPT",
         detail=(
-            f"Pedido NF {order.nf_number} interrompido. "
+            f"Pedido NF {order.nf_number} {'concluido (SKU sem leitura de codigo de barras)' if conclude else 'interrompido'}. "
             f"Motivo: {reason}. "
             f"Estoque {'já baixado na importação' if stock_updated else 'ainda não baixado (NF pendente)'}."
         ),
@@ -1384,8 +1455,16 @@ def interrupt_order(
     db.add(audit)
     db.commit()
 
+    if conclude:
+        return {
+            "success": True,
+            "concluded": True,
+            "message": f"Pedido NF {order.nf_number} concluído (SKU sem leitura de código de barras)",
+            "stock_updated": stock_updated,
+        }
     return {
         "success": True,
+        "concluded": False,
         "message": f"Pedido {order.nf_number} interrompido e registrado.",
         "stock_updated": stock_updated,
     }

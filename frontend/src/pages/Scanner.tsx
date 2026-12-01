@@ -1103,13 +1103,13 @@ export default function ScannerPage() {
         await scanningApi.pauseEntry(activeOrder.id, interruptReason || undefined);
         toast.success('Conferência pausada — a NF continua em aberto');
       } else {
-        await scanningApi.interrupt({
+        const res: any = await scanningApi.interrupt({
           session_id: Number(sessionId),
           order_id: activeOrder.id,
           operator_id: user.id,
           ...payload!,
         });
-        toast.success('Pedido interrompido');
+        toast.success(res?.data?.concluded ? 'Pedido concluído (SKU sem leitura)' : 'Pedido interrompido');
       }
       setActiveOrderId(null);
       setShowInterruptDialog(false);
@@ -1283,13 +1283,14 @@ export default function ScannerPage() {
           );
           toast('Conferência pausada. Saindo...', { icon: '⏸' });
         } else {
-          await scanningApi.interrupt({
+          const res: any = await scanningApi.interrupt({
             session_id: Number(sessionId),
             order_id: activeOrder.id,
             operator_id: user.id,
             ...payload!,
           });
-          toast('Pedido interrompido. Saindo...', { icon: '⚠️' });
+          if (res?.data?.concluded) toast('Pedido concluído (SKU sem leitura). Saindo...', { icon: '✅' });
+          else toast('Pedido interrompido. Saindo...', { icon: '⚠️' });
         }
       } catch (err: any) {
         toast.error(

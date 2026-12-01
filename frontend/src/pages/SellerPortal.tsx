@@ -12,7 +12,7 @@ import {
   Search, Download, ClipboardList, Warehouse,
   ChevronUp, ChevronDown, ChevronsUpDown, X,
   BarChart2, List, CalendarDays, KeyRound, SlidersHorizontal, Receipt,
-  LayoutDashboard, PackagePlus, FileSpreadsheet, Truck, CalendarClock,
+  LayoutDashboard, PackagePlus, ScanBarcode, FileSpreadsheet, Truck, CalendarClock,
 } from 'lucide-react';
 import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer,
@@ -22,6 +22,7 @@ import { dashboardApi, inventoryApi, authApi, expiryApi } from '../api';
 import SellerFinanceTab from './SellerFinance';
 import SellerDashboardTab from './SellerDashboard';
 import SellerSuppliesTab from './SellerSupplies';
+import SellerUnscannedTab from './SellerUnscanned';
 import SellerExpiryTab from './SellerExpiry';
 import SellerInboundTab from './SellerInbound';
 import ValuesSheetModal, { fmtBRL } from '../components/ValuesSheetModal';
@@ -41,7 +42,7 @@ import { useDelayedLoading } from '../hooks/useDelayedLoading';
 
 // ─── Tipos ────────────────────────────────────────────────────────────────────
 
-type Tab = 'dashboard' | 'orders' | 'stock' | 'movements' | 'finance' | 'supplies' | 'expiry' | 'inbound';
+type Tab = 'dashboard' | 'orders' | 'stock' | 'unscanned' | 'movements' | 'finance' | 'supplies' | 'expiry' | 'inbound';
 type StockSubTab = 'position' | 'chart';
 type SortDir = 'asc' | 'desc' | null;
 interface SortState { col: string; dir: SortDir }
@@ -648,6 +649,7 @@ export default function SellerPortalPage() {
     { id: 'dashboard', label: 'Dashboard',      icon: LayoutDashboard },
     { id: 'orders',    label: 'Meus Pedidos',   icon: ClipboardList },
     { id: 'stock',     label: 'Meu Estoque',    icon: Warehouse },
+    { id: 'unscanned', label: isMobile ? 'Não bipados' : 'SKUs não bipados', icon: ScanBarcode },
     { id: 'movements', label: 'Movimentações',  icon: List },
     { id: 'finance',   label: 'Financeiro',     icon: Receipt },
     { id: 'supplies',  label: 'Insumos',        icon: PackagePlus },
@@ -916,6 +918,7 @@ export default function SellerPortalPage() {
               {tab === 'orders'    ? 'Acompanhe o status dos seus pedidos do dia' : ''}
               {tab === 'stock'     ? 'Posição atual — clique em uma linha para ver o gráfico do SKU' : ''}
               {tab === 'movements' ? 'Histórico de entradas e saídas de estoque' : ''}
+              {tab === 'unscanned' ? 'Produtos sem código de barras ou sem leitura, marcados pela operação' : ''}
               {tab === 'finance'   ? 'Suas faturas mensais na Kiwkiw' : ''}
               {tab === 'supplies'  ? 'Materiais sem código de barras — saldo estimado por regras que você define' : ''}
               {tab === 'expiry'    ? 'Lotes e validades por SKU — informativo (não altera o estoque)' : ''}
@@ -938,6 +941,7 @@ export default function SellerPortalPage() {
           {tab === 'finance' && sellerId && <SellerFinanceTab sellerId={sellerId} />}
 
           {/* ── INSUMOS ──────────────────────────────────────────────────── */}
+          {tab === 'unscanned' && sellerId && <SellerUnscannedTab sellerId={sellerId} />}
           {tab === 'supplies' && sellerId && <SellerSuppliesTab sellerId={sellerId} />}
           {tab === 'expiry'   && sellerId && <SellerExpiryTab sellerId={sellerId} />}
           {tab === 'inbound' && sellerId && <SellerInboundTab sellerId={sellerId} />}
@@ -981,6 +985,9 @@ export default function SellerPortalPage() {
                   : ` · ${format(new Date(dateFrom + 'T00:00:00'), 'dd/MM')} → ${format(new Date(dateTo + 'T00:00:00'), 'dd/MM/yyyy')}`
                 }
               </div>
+              {filteredOrders.some((o: any) => o.unscanned_asterisk) && (
+                <div className="text-xs text-t4 px-1">* concluída com SKU(s) sem leitura de código de barras</div>
+              )}
 
               {/* Celular: cartões. A tabela de 6 colunas não cabe (e o overflow-hidden
                   cortava Status e Motivo sem rolagem). */}
@@ -992,7 +999,7 @@ export default function SellerPortalPage() {
                       <div key={o.id} className="p-3 rounded-xl border border-line-soft bg-surface">
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-sm font-mono font-medium text-t1">NF {o.nf_number}</span>
-                          <span className={`inline-flex px-2 py-0.5 rounded-full text-xs font-medium flex-shrink-0 ${st.cls}`}>{st.label}</span>
+                          <span className={`inline-flex px-2 py-0.5 rounded-full text-xs font-medium flex-shrink-0 ${st.cls}`}>{st.label}{o.unscanned_asterisk ? '*' : ''}</span>
                         </div>
                         <p className="text-sm text-t2 mt-1 break-words">{o.customer_name}</p>
                         <p className="text-[11px] text-t4 mt-0.5">
@@ -1041,7 +1048,7 @@ export default function SellerPortalPage() {
                             {o.imported_at ? format(new Date(o.imported_at), 'dd/MM/yy') : o.order_date ? format(new Date(o.order_date + 'T00:00:00'), 'dd/MM/yy') : '—'}
                           </td>
                           <td className="py-2.5 px-3">
-                            <span className={`inline-flex px-2 py-0.5 rounded-full text-xs font-medium ${st.cls}`}>{st.label}</span>
+                            <span className={`inline-flex px-2 py-0.5 rounded-full text-xs font-medium ${st.cls}`}>{st.label}{o.unscanned_asterisk ? '*' : ''}</span>
                           </td>
                           <td className="py-2.5 px-3 text-sm max-w-[16rem]">
                             {o.interrupt_reason ? (

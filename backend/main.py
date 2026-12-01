@@ -36,7 +36,7 @@ from backend.routers import (
     auth, orders, scanning, inventory, products, billing, billing_access,
     dashboard, returns as returns_router, settings as settings_router,
     client_supplies, crm, stock_excel, stock_values, inbound,
-    expiry,
+    expiry, seller_unscanned,
 )
 from backend import models
 from backend.auth import hash_password
@@ -680,6 +680,10 @@ def run_light_migrations():
         db.commit()
         if res.rowcount:
             print(f"✅ Backfill kit_items.product_id: {res.rowcount} linha(s) avaliada(s)")
+
+        # ── Carga do historico "SKUs nao bipados" (idempotente) ────────────────
+        from backend.services import unscanned_backfill
+        unscanned_backfill.run(db)
     except Exception as e:
         print(f"⚠️  Aviso em migrações leves: {e}")
     finally:
@@ -800,6 +804,7 @@ app.include_router(stock_excel.router)
 app.include_router(stock_values.router)
 app.include_router(inbound.router)
 app.include_router(expiry.router)
+app.include_router(seller_unscanned.router)
 
 
 # ============================================================

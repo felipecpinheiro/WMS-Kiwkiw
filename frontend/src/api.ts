@@ -1958,3 +1958,19 @@ export const inboundApi = {
     downloadAuthenticatedFile(
       `/inbound/${id}/conference-pdf${nfId ? `?nf_id=${nfId}` : ''}`, `CONFERENCIA_${id}.pdf`),
 };
+
+
+// ─── SKUs não bipados (Portal do seller, Dez/2026) ───────────────────────────
+export type UnscannedKind = 'SEM_LEITURA' | 'SEM_CODIGO';
+export interface UnscannedSummaryRow { sku: string; product_name: string; nfs: number; unidades: number; }
+export interface UnscannedDetailRow {
+  id: number; nf_number: string; date: string | null; sku: string; product_name: string;
+  kind: UnscannedKind; qty_expected: number; qty_scanned: number; qty_unscanned: number; order_status: string;
+}
+export interface UnscannedParams { date_from?: string; date_to?: string; kind?: UnscannedKind | ''; seller_id?: number; }
+export const sellerUnscannedApi = {
+  summary: (p: UnscannedParams) =>
+    api.get<{ rows: UnscannedSummaryRow[]; date_from: string; date_to: string }>('/seller-unscanned/summary', { params: { ...p, kind: p.kind || undefined } }),
+  detail: (p: UnscannedParams) =>
+    api.get<{ rows: UnscannedDetailRow[]; total: number; truncated: boolean }>('/seller-unscanned/detail', { params: { ...p, kind: p.kind || undefined } }),
+};

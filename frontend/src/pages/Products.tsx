@@ -8,18 +8,13 @@ import { useState, useRef, useEffect } from 'react';
 import { useQuery, useQueryClient } from 'react-query';
 import { useLocation } from 'react-router-dom';
 import {
-  Search, Pencil, Trash2, Camera, X, Check, Upload, ClipboardList,
+  Search, Pencil, Trash2, X, Check, Upload, ClipboardList,
   ChevronLeft, ChevronRight, RotateCcw, EyeOff, Download,
 } from 'lucide-react';
 import { cadastrosApi, authApi } from '../api';
 import toast from 'react-hot-toast';
 import FulfillmentLoader from '../components/FulfillmentLoader';
 import { useDelayedLoading } from '../hooks/useDelayedLoading';
-
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000';
-/** Converte photo_url relativo (/media/...) para URL absoluta do backend. */
-const photoSrc = (url: string | null | undefined) =>
-  url ? (url.startsWith('http') ? url : `${API_BASE}${url}`) : null;
 
 interface ProductForm {
   sku: string;
@@ -66,9 +61,6 @@ export default function ProductsPage() {
   const [showModal, setShowModal] = useState(false);
   const [editId, setEditId] = useState<number | null>(null);
   const [form, setForm] = useState<ProductForm>(EMPTY_FORM);
-  const [photoFile, setPhotoFile] = useState<File | null>(null);
-  const [photoPreview, setPhotoPreview] = useState<string | null>(null);
-  const fileRef = useRef<HTMLInputElement>(null);
 
   // Excel upload
   const [uploading, setUploading] = useState(false);
@@ -154,24 +146,13 @@ export default function ProductsPage() {
       seller_name: p.seller_name || '',
     });
     setEditId(p.id);
-    setPhotoFile(null);
-    setPhotoPreview(p.photo_url || null);
     setShowModal(true);
   };
 
   const openNew = () => {
     setForm(EMPTY_FORM);
     setEditId(null);
-    setPhotoFile(null);
-    setPhotoPreview(null);
     setShowModal(true);
-  };
-
-  const handlePhoto = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const f = e.target.files?.[0];
-    if (!f) return;
-    setPhotoFile(f);
-    setPhotoPreview(URL.createObjectURL(f));
   };
 
   const handleSave = async () => {
@@ -180,19 +161,17 @@ export default function ProductsPage() {
       return;
     }
     try {
-      let savedId: number;
       if (editId) {
-        const res = await cadastrosApi.updateProduct(editId, {
+        await cadastrosApi.updateProduct(editId, {
           name: form.name,
           barcode_seller: form.barcode_seller || undefined,
           box_type: form.box_type || undefined,
           unit_value: form.unit_value,
           is_input: form.is_input,
         });
-        savedId = (res.data as any).id ?? editId;
         toast.success('Produto atualizado!');
       } else {
-        const res = await cadastrosApi.createProduct({
+        await cadastrosApi.createProduct({
           seller_id: Number(form.seller_id),
           sku: form.sku,
           name: form.name,
@@ -201,11 +180,7 @@ export default function ProductsPage() {
           unit_value: form.unit_value,
           is_input: form.is_input,
         });
-        savedId = (res.data as any).id;
         toast.success('Produto criado!');
-      }
-      if (photoFile && savedId) {
-        await cadastrosApi.uploadProductPhoto(savedId, photoFile);
       }
       qc.invalidateQueries(['products']);
       setShowModal(false);
@@ -457,7 +432,7 @@ export default function ProductsPage() {
           <table className="w-full">
             <thead>
               <tr className="bg-surface-2 border-b border-line-soft">
-                {['Foto', 'SKU', 'Nome', 'Seller', 'Cód. Barras', 'Caixa', 'Status', ''].map(h => (
+                {['SKU', 'Nome', 'Seller', 'Cód. Barras', 'Caixa', 'Status', ''].map(h => (
                   <th key={h} className="text-left text-[11px] font-semibold text-t3 uppercase tracking-wide py-2.5 px-3">{h}</th>
                 ))}
               </tr>
@@ -465,12 +440,6 @@ export default function ProductsPage() {
             <tbody>
               {products.length > 0 ? products.map((p: any) => (
                 <tr key={p.id} className={`border-b border-line-soft hover:bg-surface-2 transition ${!p.active ? 'opacity-40' : ''}`}>
-                  <td className="py-2 px-3">
-                    {p.photo_url
-                      ? <img src={photoSrc(p.photo_url)!} alt={p.name} className="w-10 h-10 object-cover rounded-lg" />
-                      : <div className="w-10 h-10 bg-surface-2 rounded-lg flex items-center justify-center"><Camera size={14} className="text-t5" /></div>
-                    }
-                  </td>
                   <td className="py-2.5 px-3 text-xs font-mono text-t3">{p.sku}</td>
                   <td className="py-2.5 px-3 text-sm text-t1 max-w-[200px] truncate">{p.name}</td>
                   <td className="py-2.5 px-3 text-sm text-t3">{p.seller_name || '—'}</td>
@@ -499,7 +468,7 @@ export default function ProductsPage() {
                   </td>
                 </tr>
               )) : (
-                <tr><td colSpan={8} className="text-center text-sm text-t4 py-10">Nenhum produto encontrado</td></tr>
+                <tr><td colSpan={7} className="text-center text-sm text-t4 py-10">Nenhum produto encontrado</td></tr>
               )}
             </tbody>
           </table>
@@ -540,22 +509,6 @@ export default function ProductsPage() {
             <div className="flex items-center justify-between mb-5">
               <h3 className="font-semibold text-t1">{editId ? 'Editar Produto' : 'Novo Produto'}</h3>
               <button onClick={() => setShowModal(false)} className="text-t4 hover:text-t3"><X size={18} /></button>
-            </div>
-
-            {/* Foto */}
-            <div className="flex items-center gap-4 mb-5">
-              <div onClick={() => fileRef.current?.click()}
-                className="w-20 h-20 rounded-xl border-2 border-dashed border-line flex items-center justify-center cursor-pointer hover:border-ok transition overflow-hidden">
-                {photoPreview
-                  ? <img src={photoSrc(photoPreview)!} alt="preview" className="w-full h-full object-cover" />
-                  : <Camera size={24} className="text-t5" />
-                }
-              </div>
-              <div>
-                <p className="text-sm font-medium text-t2">Foto do Produto</p>
-                <p className="text-xs text-t4 mt-0.5">Clique para selecionar (exibida na bipagem)</p>
-                <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={handlePhoto} />
-              </div>
             </div>
 
             <div className="space-y-3">

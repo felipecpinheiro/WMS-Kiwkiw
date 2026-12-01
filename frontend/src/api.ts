@@ -445,7 +445,6 @@ export interface ScanResponse {
   status: string;
   sku: string | null;
   product_name: string | null;
-  photo_url: string | null;
   items_remaining: number;
   order_progress: any | null;
   /** Quanto ESTE bipe passou do previsto na NF (só ocorre em entrada). 0 = normal. */
@@ -462,7 +461,6 @@ export interface Product {
   unit_value: number;
   box_type: string | null;
   is_input: boolean;
-  photo_url: string | null;
   active: boolean;
 }
 
@@ -1076,13 +1074,6 @@ export const cadastrosApi = {
     name?: string; barcode_seller?: string; box_type?: string;
     unit_value?: number; is_input?: boolean; active?: boolean;
   }) => api.put(`/cadastros/products/${id}`, data),
-  uploadProductPhoto: (id: number, photo: File) => {
-    const fd = new FormData();
-    fd.append('file', photo);
-    return api.post(`/cadastros/products/${id}/photo`, fd, {
-      headers: { 'Content-Type': 'multipart/form-data' },
-    });
-  },
   deleteProduct: (id: number) => api.delete(`/cadastros/products/${id}`),
   reactivateProduct: (id: number) => api.post(`/cadastros/products/${id}/reactivate`),
   bulkPasteProducts: (items: any[]) => api.post('/cadastros/products/bulk-paste', items),

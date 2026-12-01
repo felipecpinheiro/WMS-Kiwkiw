@@ -6,7 +6,7 @@ import { format } from 'date-fns';
 import { todayBrasiliaStr } from '../timezone';
 import type { SessionCard } from '../api';
 import {
-  Package, Clock, CheckCircle2, PlayCircle, Circle,
+  Package, CheckCircle2, PlayCircle, Circle,
   ChevronRight, RefreshCw, CalendarDays, Layers,
   CheckCheck, Ban, AlertTriangle, Search, X,
 } from 'lucide-react';
@@ -172,13 +172,11 @@ function pct(card: SessionCard) {
   return Math.round((card.completed_orders / card.total_orders) * 100);
 }
 
-function uploadTime(card: SessionCard) {
-  const ts = card.created_at;
-  if (!ts) return '--/-- --:--';
-  const d = new Date(ts.includes('T') ? ts : ts + 'T00:00:00');
-  const date = d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
-  const time = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-  return `${date} ${time}`;
+/** Data do envio como dd/mm/aa. Corta o texto, sem passar por Date, para o
+ *  fuso do computador não trocar o dia. */
+function uploadDate(card: SessionCard) {
+  const [y, m, d] = (card.created_at || card.session_date || '').slice(0, 10).split('-');
+  return d ? `${d}/${m}/${y.slice(2)}` : '--/--/--';
 }
 
 function statusInfo(status: string, isEntrada = false) {
@@ -285,11 +283,13 @@ function HandlingCard({
       <div className="flex items-start justify-between gap-2 mb-3">
         <div className="flex-1 min-w-0">
           <p className="text-sm font-bold text-t1 truncate">{card.seller_name}</p>
-          <div className="flex items-center gap-2 mt-0.5 flex-wrap">
-            <div className="flex items-center gap-1">
-              <Clock size={9} className="text-t5" />
-              <span className="text-[10px] text-t5 font-mono">{uploadTime(card)}</span>
-            </div>
+          <div className="flex items-center gap-2 mt-1.5 flex-wrap">
+            <span
+              title={`Enviado em ${uploadDate(card)}`}
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-violet-600 text-white text-[15px] font-extrabold"
+            >
+              <CalendarDays size={15} /> {uploadDate(card)}
+            </span>
             {card.source_file && (
               <span className="text-[10px] text-t5 truncate max-w-[110px]" title={card.source_file}>
                 {card.source_file.split(/[\\/]/).pop()}

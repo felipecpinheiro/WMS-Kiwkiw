@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Pause, X, Package } from 'lucide-react';
+import { Pause, X } from 'lucide-react';
 
 /**
  * Quadro de motivo da interrupção de uma NF de SAÍDA (16/10/2026).
@@ -16,7 +16,6 @@ export interface InterruptReasonItem {
   product_name: string;
   quantity: number;
   scanned: number;
-  photo_url: string | null;
 }
 
 export interface InterruptReasonPayload {
@@ -33,10 +32,6 @@ const REASONS: { code: string; label: string; hint: string; needsSkus: boolean }
 ];
 
 export const INTERRUPT_OTHER_MAX = 500;
-
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000';
-const photoSrc = (url: string | null | undefined) =>
-  url ? (url.startsWith('http') ? url : `${API_BASE}${url}`) : null;
 
 interface Props {
   title: string;
@@ -144,7 +139,6 @@ export default function InterruptReasonModal({
                       </div>
                       <div className="max-h-56 overflow-y-auto rounded-lg border border-line-soft divide-y divide-line-soft bg-surface">
                         {items.map(it => {
-                          const src = photoSrc(it.photo_url);
                           const isOn = picked.includes(it.sku);
                           return (
                             <label key={it.sku} className={`flex items-center gap-2.5 px-2.5 py-2 cursor-pointer ${isOn ? 'bg-warn-soft/30' : 'hover:bg-surface-2'}`}>
@@ -154,11 +148,6 @@ export default function InterruptReasonModal({
                                 onChange={() => toggleSku(r.code, it.sku)}
                                 className="w-4 h-4 accent-orange-500 flex-shrink-0"
                               />
-                              <span className="w-9 h-9 rounded-md bg-surface-2 border border-line-soft overflow-hidden flex items-center justify-center flex-shrink-0">
-                                {src
-                                  ? <img src={src} alt="" className="w-full h-full object-cover" />
-                                  : <Package size={14} className="text-t5" />}
-                              </span>
                               <span className="flex-1 min-w-0">
                                 <span className="block text-xs font-mono text-t2">{it.sku}</span>
                                 <span className="block text-[11px] text-t4 truncate">{it.product_name}</span>

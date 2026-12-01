@@ -32,7 +32,6 @@ from .. import models, schemas
 router = APIRouter(prefix="/cadastros", tags=["Cadastros"])
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-MEDIA_DIR = os.path.join(BASE_DIR, "data", "media", "products")
 
 
 # ============================================================
@@ -322,35 +321,6 @@ def reactivate_product(
         unit_value=product.unit_value or 0.0, box_type=product.box_type,
         is_input=bool(product.is_input), photo_url=product.photo_url, active=product.active,
     )
-
-
-# Síncrono de propósito: gravação em disco é bloqueante (ver comentário em orders.py).
-@router.post("/products/{product_id}/photo")
-def upload_product_photo(
-    product_id: int,
-    file: UploadFile = File(...),
-    current_user: models.User = Depends(require_manager_or_above),
-    db: Session = Depends(get_db),
-):
-    """Upload de foto do produto para exibição durante a bipagem."""
-    product = db.query(models.Product).filter(models.Product.id == product_id).first()
-    if not product:
-        raise HTTPException(status_code=404, detail="Produto não encontrado")
-
-    if not file.content_type.startswith("image/"):
-        raise HTTPException(status_code=400, detail="Apenas imagens são aceitas")
-
-    os.makedirs(MEDIA_DIR, exist_ok=True)
-    ext = file.filename.split(".")[-1]
-    file_path = os.path.join(MEDIA_DIR, f"product_{product_id}.{ext}")
-
-    with open(file_path, "wb") as f:
-        f.write(file.file.read())
-
-    product.photo_url = f"/media/products/product_{product_id}.{ext}"
-    db.commit()
-
-    return {"photo_url": product.photo_url}
 
 
 # ============================================================

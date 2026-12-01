@@ -523,18 +523,28 @@ def open_order_by_nfe(
             return {"success": False, "message": "Esta NF não pertence a esta sessão. Atualize a tela (F5)."}
     else:
         # Match by danfe_key or nf_number
-        order = db.query(models.Order).filter(
+        matches = db.query(models.Order).filter(
             models.Order.session_id == session_id,
             (models.Order.danfe_key == nfe_key) | (models.Order.nf_number == nfe_key),
-        ).first()
+        )
+        # Arquivo subido em dobro: a mesma NF pode ter uma cópia cancelada e outra
+        # válida na sessão. A válida vem primeiro; a cancelada só se não houver outra.
+        order = (
+            matches.filter(models.Order.status != models.OrderStatus.CANCELLED).first()
+            or matches.first()
+        )
         if not order:
             preview = nfe_key[:20] + "..." if len(nfe_key) > 20 else nfe_key
             return {"success": False, "message": f"Nenhum pedido encontrado para a chave '{preview}' nesta sessão"}
 
     order_status = order.status.value if hasattr(order.status, 'value') else order.status
-    # A lista pode estar desatualizada: NF cancelada depois de a tela carregar.
-    if opened_by_click and order_status == "cancelled":
-        return {"success": False, "message": f"Pedido NF {order.nf_number} foi cancelado"}
+    # NF cancelada não abre, nem pela etiqueta nem pelo clique (lista desatualizada).
+    if order_status == "cancelled":
+        return {
+            "success": False,
+            "blocked_reason": "cancelled",
+            "message": f"Pedido NF {order.nf_number} foi cancelado",
+        }
     if order_status == "completed":
         return {"success": False, "message": f"Pedido NF {order.nf_number} já está concluído"}
     # B: pedido interrompido é uma finalização manual — não pode ser reaberto via bipagem

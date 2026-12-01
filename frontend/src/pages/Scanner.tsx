@@ -9,20 +9,15 @@ import { useParams, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery, useQueryClient } from 'react-query';
 import {
   CheckCircle, XCircle, AlertTriangle, ScanLine, Package,
-  LogOut, Pause, KeyRound, ClipboardList, Plus, ZoomIn, X,
-  Ban, RotateCcw,
+  LogOut, Pause, KeyRound, ClipboardList, Plus, X,
+  Ban, RotateCcw, Search, CalendarDays,
 } from 'lucide-react';
 import { scanningApi, cadastrosApi, CANONICAL_BOXES, PROPRIO_BOXES } from '../api';
 import type { EntryConference } from '../api';
 import toast from 'react-hot-toast';
 import ThemeToggle from '../components/ThemeToggle';
-import Logo from '../components/Logo';
 import InterruptReasonModal from '../components/InterruptReasonModal';
 import type { InterruptReasonPayload } from '../components/InterruptReasonModal';
-
-const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000';
-const photoSrc = (url: string | null | undefined) =>
-  url ? (url.startsWith('http') ? url : `${API_BASE}${url}`) : null;
 
 // ─── Types ─────────────────────────────────────────────────
 
@@ -33,7 +28,6 @@ interface SessionOrderItem {
   scanned: number;
   barcode_seller: string | null;   // código físico da etiqueta — único aceito na bipagem
   product_id: number | null;
-  photo_url: string | null;
 }
 
 interface SessionOrder {
@@ -70,8 +64,22 @@ const MAX_SCAN_QTY = 9999;
 /** Acima disso a tela pede confirmação antes de enviar. */
 const QTY_CONFIRM_THRESHOLD = 100;
 
+/** Parado esse tempo na pesquisa, o cursor volta para o campo do leitor. */
+const SEARCH_IDLE_MS = 8000;
+
+type StatusView = 'todas' | 'nao_bipadas' | 'bipadas';
+const STATUS_VIEWS: { value: StatusView; label: string; hint: string }[] = [
+  { value: 'todas', label: 'Todas', hint: 'Todas as NFs' },
+  { value: 'nao_bipadas', label: 'Falta', hint: 'Só as não bipadas' },
+  { value: 'bipadas', label: 'Feitas', hint: 'Só as concluídas e interrompidas' },
+];
+
+/** Compara texto sem diferenciar maiúscula nem acento. */
+const normalizeText = (text: string) =>
+  text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
 type FeedbackState = 'idle' | 'success' | 'error' | 'warning';
-interface Feedback { state: FeedbackState; title: string; message: string; photoUrl?: string; }
+interface Feedback { state: FeedbackState; title: string; message: string; }
 interface ProductModalState {
   mode: 'create' | 'view';
   item: SessionOrderItem;
@@ -80,22 +88,24 @@ interface ProductModalState {
   product_id: number | null;
 }
 
-// ─── Helper: item card ───────────────────────────────────
+// ─── Helpers: produto da NF ──────────────────────────────
+// 01/12/2026: sem foto, para caber o máximo de SKUs na tela. Quadrinho para o que
+// ainda falta bipar (e, na entrada, o que chegou a mais); linha fina para o que
+// já está completo.
+
+interface ItemProps {
+  item: SessionOrderItem;
+  isFlashing?: boolean;
+  onRightClick?: (e: React.MouseEvent) => void;
+}
 
 function ItemCard({
-  item, isLast, isFlashing, isFirst, isSmall, expiry, onRightClick, onImageClick,
-}: {
-  item: SessionOrderItem;
+  item, isFlashing, isFirst, expiry, onRightClick,
+}: ItemProps & {
+  /** Primeiro da fila — destaque só pela cor */
+  isFirst?: boolean;
   /** Vencimentos a usar neste SKU (FEFO). Vazio/undefined = nada a avisar. */
   expiry?: { expiry_date: string; quantity: number; vencido: boolean; lot_name?: string | null }[];
-  isLast: boolean;
-  isFlashing?: boolean;
-  /** Item em curso (primeiro na fila) — 50% com destaque */
-  isFirst?: boolean;
-  /** Item concluído — 25% da horizontal, compacto */
-  isSmall?: boolean;
-  onRightClick?: (e: React.MouseEvent) => void;
-  onImageClick?: (url: string) => void;
 }) {
   const done = item.scanned >= item.quantity;
   const inProgress = item.scanned > 0 && !done;
@@ -103,51 +113,25 @@ function ItemCard({
   // operador não descobrir a diferença só no fim.
   const over = item.scanned > item.quantity;
 
-  // Altura da imagem: compacta para concluídos, normal para demais
-  const imgH = isSmall ? 'h-16' : 'h-36';
-  const iconSize = isSmall ? 16 : 26;
-
   // Estilo do card
-  let cardClass = 'bg-surface/80 border-line-strong/50';
+  let cardClass = 'bg-surface border-line-strong/60';
   if (isFlashing)      cardClass = 'bg-green-800/60 border-ok ring-2 ring-green-400/70 scale-[1.02]';
-  else if (done)       cardClass = 'bg-ok-soft border-ok/20 opacity-50';
-  else if (isFirst)    cardClass = 'bg-violet-900/30 border-violet-400/60 ring-2 ring-violet-400/25 shadow-lg shadow-violet-900/20';
+  else if (over)       cardClass = 'bg-warn-soft border-warn/60';
+  else if (isFirst)    cardClass = 'bg-brand-soft border-violet-400 ring-2 ring-violet-400/30';
   else if (inProgress) cardClass = 'bg-info-soft border-info/50';
-
-  const padding = isSmall ? 'p-2' : 'p-3';
-  const src = photoSrc(item.photo_url);
 
   return (
     <div
-      className={`relative rounded-xl border ${padding} transition-all ${onRightClick ? 'cursor-context-menu' : ''} select-none ${cardClass}`}
+      data-sku={item.sku}
+      className={`flex flex-col gap-1 min-h-[96px] rounded-xl border px-2.5 py-2 transition-all ${onRightClick ? 'cursor-context-menu' : ''} select-none ${cardClass}`}
       onContextMenu={onRightClick}
     >
-      {/* Foto */}
-      {src ? (
-        <div className="relative group">
-          <img
-            src={src}
-            alt={item.product_name}
-            className={`w-full ${imgH} object-contain rounded-lg mb-2 opacity-95 bg-surface-2`}
-          />
-          {onImageClick && (
-            <button
-              className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity bg-black/30 rounded-lg"
-              onClick={(e) => { e.stopPropagation(); e.preventDefault(); onImageClick(src); }}
-              title="Ampliar imagem"
-            >
-              <ZoomIn size={20} className="text-t1 drop-shadow" />
-            </button>
-          )}
-        </div>
-      ) : (
-        <div className={`w-full ${imgH} bg-surface-2 rounded-lg flex items-center justify-center mb-2`}>
-          <Package size={iconSize} className="text-t5" />
-        </div>
-      )}
+      <p className="flex-1 text-[15px] font-bold text-t1 leading-tight break-words">
+        {item.product_name}
+      </p>
 
-      {/* Aviso de vencimento (FEFO) — logo abaixo da foto, à direita */}
-      {!isSmall && !done && expiry && expiry.length > 0 && (() => {
+      {/* Aviso de vencimento (FEFO) */}
+      {!done && expiry && expiry.length > 0 && (() => {
         const fmt = (iso: string) => iso.split('-').reverse().join('/');
         const anyVencido = expiry.some(e => e.vencido);
         // Com lote: "L2501 — vence 15/03/2027". Sem lote: só a data (como antes).
@@ -158,9 +142,9 @@ function ItemCard({
           .map(e => expiry.length > 1 ? `${um(e)} · ${e.quantity} un` : um(e))
           .join(' e ');
         return (
-          <div className="flex justify-end mb-1.5">
+          <div>
             <span
-              className={`text-xs font-bold px-2 py-0.5 rounded-full border ${
+              className={`inline-block text-[11px] font-bold px-2 py-0.5 rounded-lg border ${
                 anyVencido
                   ? 'bg-bad text-white border-bad'
                   : 'bg-amber-500/15 text-warn border-warn/40'
@@ -173,47 +157,55 @@ function ItemCard({
         );
       })()}
 
-      {/* Badge SEM CADASTRO */}
-      {!item.barcode_seller && !isSmall && (
-        <div className="absolute top-2 left-2 bg-yellow-500/20 border border-warn/30 text-warn text-[9px] px-1.5 py-0.5 rounded-full font-bold">
-          SEM CADASTRO
-        </div>
-      )}
-
-      {/* Badge EM CURSO — primeiro item pendente */}
-      {isFirst && !done && (
-        <div className="absolute top-2 right-2 bg-violet-500 text-t1 text-[9px] px-2 py-0.5 rounded-full font-bold tracking-wide">
-          EM CURSO
-        </div>
-      )}
-
-      {/* SKU e barcode — só em cards normais */}
-      {!isSmall && (
-        <>
-          <p className="text-xs font-mono text-t4 mb-0.5 truncate">{item.sku}</p>
+      <div className="flex items-end justify-between gap-2">
+        <div className="min-w-0">
+          {/* Badge SEM CADASTRO */}
+          {!item.barcode_seller && (
+            <span className="inline-block bg-yellow-500/20 border border-warn/30 text-warn text-[9px] px-1.5 py-0.5 rounded-full font-bold">
+              SEM CADASTRO
+            </span>
+          )}
+          <p className="text-xs font-mono text-t3 break-all">{item.sku}</p>
           {item.barcode_seller && (
-            <p className="text-sm font-mono font-semibold text-warn/80 mb-1 truncate" title="Cód. barras">
-              ⬛ {item.barcode_seller}
+            <p className="text-[13px] font-mono font-bold text-warn break-all" title="Cód. barras">
+              ▮ {item.barcode_seller}
             </p>
           )}
-        </>
-      )}
-
-      <p className={`${isSmall ? 'text-[10px]' : 'text-sm'} font-bold text-t1 leading-snug mb-2 ${isSmall ? 'line-clamp-1' : 'line-clamp-2'}`}>
-        {item.product_name}
-      </p>
-
-      <div className="flex items-center justify-between">
-        <span className={`${isSmall ? 'text-lg' : 'text-2xl'} font-black ${over ? 'text-warn' : done ? 'text-ok' : inProgress ? 'text-info' : 'text-t4'}`}>
-          {item.scanned}
-          <span className={`${isSmall ? 'text-sm' : 'text-base'} text-t4`}>/{item.quantity}</span>
-        </span>
-        {over
-          ? <span className="text-[9px] font-bold text-warn bg-amber-500/15 border border-warn/30 px-1.5 py-0.5 rounded-full whitespace-nowrap">
+        </div>
+        <div className="flex items-center gap-1.5 flex-shrink-0">
+          {over && (
+            <span className="text-[11px] font-bold text-warn bg-amber-500/15 border border-warn/30 px-1.5 py-0.5 rounded-full whitespace-nowrap">
               +{item.scanned - item.quantity}
             </span>
-          : done && <CheckCircle size={isSmall ? 14 : 18} className="text-ok" />}
+          )}
+          <span className={`text-[28px] leading-none font-black ${over ? 'text-warn' : inProgress ? 'text-info' : done ? 'text-ok' : 'text-t2'}`}>
+            {item.scanned}
+            <span className="text-lg text-t4">/{item.quantity}</span>
+          </span>
+        </div>
       </div>
+    </div>
+  );
+}
+
+/** Produto completo: uma linha fina no fim da lista. */
+function DoneLine({ item, isFlashing, onRightClick }: ItemProps) {
+  return (
+    <div
+      data-sku={item.sku}
+      className={`flex items-center gap-3 rounded-md border px-3 py-1 text-[11px] transition-all select-none ${onRightClick ? 'cursor-context-menu' : ''} ${
+        isFlashing ? 'bg-green-800/60 border-ok ring-2 ring-green-400/70' : 'bg-ok-soft border-ok/20 opacity-60'
+      }`}
+      onContextMenu={onRightClick}
+    >
+      <span className="flex items-center gap-1 w-16 flex-shrink-0 font-bold text-ok">
+        <CheckCircle size={12} /> {item.scanned}/{item.quantity}
+      </span>
+      <span className="min-w-0 break-words text-t2">{item.product_name}</span>
+      <span className="ml-auto flex-shrink-0 font-mono text-t3">{item.sku}</span>
+      {item.barcode_seller && (
+        <span className="flex-shrink-0 font-mono text-t3">▮ {item.barcode_seller}</span>
+      )}
     </div>
   );
 }
@@ -228,6 +220,7 @@ export default function ScannerPage() {
   const sellerId = sellerIdParam ? Number(sellerIdParam) : undefined;
   const qc = useQueryClient();
   const inputRef = useRef<HTMLInputElement>(null);
+  const itemsRef = useRef<HTMLDivElement>(null);
 
   const userStr = localStorage.getItem('wms_user');
   const user = userStr ? JSON.parse(userStr) : { id: 1, name: 'Operador' };
@@ -239,6 +232,8 @@ export default function ScannerPage() {
     storedOrderId ? Number(storedOrderId) : null
   );
   const [localOrders, setLocalOrders] = useState<SessionOrder[]>([]);
+  // Data do envio do arquivo ('AAAA-MM-DD'), mostrada no alto da coluna das notas.
+  const [sessionDate, setSessionDate] = useState<string | null>(null);
   // ── Filtro local "esconder NFs que contêm um SKU" ────────────
   // Puramente visual e local ao navegador/login. Sobrevive a F5 via
   // sessionStorage, mas é limpo ao sair da bipagem. Não mexe em progresso
@@ -260,9 +255,14 @@ export default function ScannerPage() {
   // Só visual da lista lateral. NÃO lembra a escolha (nem após F5) e NÃO bloqueia
   // abrir/bipar NF escondida — diferente do filtro de SKU. Não altera os
   // contadores de progresso. "Bipada" = concluída ou interrompida.
-  const [statusView, setStatusView] = useState<'todas' | 'nao_bipadas' | 'bipadas'>('todas');
+  const [statusView, setStatusView] = useState<StatusView>('todas');
+  // ── Pesquisa na lista de NFs (número; acha também pelo cliente) ─
+  const [nfSearch, setNfSearch] = useState('');
+  const [showFilters, setShowFilters] = useState(false);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const searchIdleRef = useRef<number>();
   const [feedback, setFeedback] = useState<Feedback>({ state: 'idle', title: '', message: '' });
-  const [lastScannedSku, setLastScannedSku] = useState<string | undefined>();
   const [flashedSku, setFlashedSku] = useState<string | undefined>(); // 1a: flash visual
   const [barcodeInput, setBarcodeInput] = useState('');
   // Quantidade do próximo bipe (só entrada). String para o campo aceitar ficar
@@ -301,8 +301,6 @@ export default function ScannerPage() {
   const [productModal, setProductModal] = useState<ProductModalState | null>(null);
   const [productForm, setProductForm] = useState({ name: '', barcode_seller: '', box_type: '', unit_value: 0 });
   const [savingProduct, setSavingProduct] = useState(false);
-  // C: lightbox de imagem
-  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   // ── Inativar/reativar NF (admin) ────────────────────────────
   const [showInactive, setShowInactive] = useState(false);
   const [deactivateTarget, setDeactivateTarget] = useState<SessionOrder | null>(null);
@@ -317,6 +315,7 @@ export default function ScannerPage() {
     async () => {
       const r = await scanningApi.sessionOrders(Number(sessionId), sellerId, isAdmin && showInactive);
       const raw = Array.isArray(r.data) ? r.data : (r.data?.orders ?? []);
+      setSessionDate((r.data as any)?.session_date ?? null);
       return (raw as any[]).map((o): SessionOrder => ({
         id: o.id,
         nf_number: o.nf_number,
@@ -336,7 +335,6 @@ export default function ScannerPage() {
           scanned: it.scanned ?? 0,
           barcode_seller: it.barcode_seller ?? null,
           product_id: it.product_id ?? null,
-          photo_url: it.photo_url ?? null,
         })),
       }));
     },
@@ -513,6 +511,11 @@ export default function ScannerPage() {
     { enabled: !!expiryOrderId, staleTime: 5 * 60 * 1000, retry: false },
   );
 
+  // Outra NF na tela começa do alto da lista.
+  useEffect(() => {
+    itemsRef.current?.scrollTo({ top: 0 });
+  }, [displayOrder?.id]);
+
   // Campo de quantidade só existe na ENTRADA (17/08/2026): uma caixa de entrada
   // pode ter 1.000 peças iguais. Na saída cada bipe é uma conferência de
   // separação e continua sendo 1 por vez. O backend também recusa quantidade > 1
@@ -554,7 +557,11 @@ export default function ScannerPage() {
   }, [scanPhase, sessionId, sellerId, qc]);
 
   const totalOrders = localOrders.length;
-  const doneOrders = localOrders.filter(o => o.status === 'completed').length;
+  // Interrompida conta como feita, igual ao Manuseios e ao botão "Feitas".
+  const doneOrders = localOrders.filter(o => o.status === 'completed' || o.status === 'interrupted').length;
+  // Cortado do texto, sem passar por Date, para o fuso não trocar o dia.
+  const [dateYear, dateMonth, dateDay] = (sessionDate ?? '').slice(0, 10).split('-');
+  const sessionDateLabel = dateDay ? `${dateDay}/${dateMonth}/${dateYear.slice(2)}` : null;
   const sessionPct = totalOrders > 0 ? Math.round((doneOrders / totalOrders) * 100) : 0;
 
   // Opções do filtro: SKUs distintos presentes nas NFs desta view.
@@ -667,9 +674,14 @@ export default function ScannerPage() {
             ? { ...o, status: 'scanning' } : o
         ));
       } else if (data.blocked_reason === 'inactive') {
+        // Só avisa e continua na bipagem, pronta para a próxima etiqueta.
         setFeedback({ state: 'error', title: '✗ NF inativada', message: data.message });
         toast.error(data.message, { duration: 6000 });
-        setTimeout(() => navigate('/manuseios'), 2500);
+        qc.invalidateQueries(['session-orders', sessionId, sellerId]);
+      } else if (data.blocked_reason === 'cancelled') {
+        setFeedback({ state: 'error', title: '✗ NF cancelada', message: data.message });
+        toast.error(data.message, { duration: 6000 });
+        qc.invalidateQueries(['session-orders', sessionId, sellerId]);
       } else if (data.blocked_reason === 'missing_product') {
         // NF (entrada ou saída) com SKU sem produto cadastrado — impossível de
         // bipar. A mensagem do backend já lista os SKUs. Cadastre pelo card em
@@ -760,6 +772,16 @@ export default function ScannerPage() {
       inputRef.current?.focus();
       return;
     }
+    if (hiddenOrderIds.has(order.id)) {
+      setFeedback({
+        state: 'error',
+        title: '✗ NF escondida pelo filtro',
+        message: `NF ${order.nf_number} está oculta pelo filtro de SKU. Limpe o filtro para bipá-la.`,
+      });
+      toast('NF escondida pelo filtro de SKU', { icon: '🚫', duration: 6000 });
+      inputRef.current?.focus();
+      return;
+    }
     setAuditOrder(null);
     handleNfeScan(order.nf_number, false, order.id);
   };
@@ -829,7 +851,9 @@ export default function ScannerPage() {
       const data = res.data;
 
       if (data.success) {
-        setLastScannedSku(data.sku ?? undefined);
+        // O produto bipado sobe para o topo: a lista volta junto, senão quem
+        // estava rolando não o vê.
+        itemsRef.current?.scrollTo({ top: 0 });
 
         // 1a: Flash visual no card do item bipado (anel verde por 800ms)
         if (data.sku) {
@@ -908,14 +932,12 @@ export default function ScannerPage() {
             state: over > 0 ? 'warning' : 'success',
             title: over > 0 ? '⚠️ Contado acima da NF' : '✓ Contagem completa',
             message: `${data.product_name ?? data.sku} — tudo da NF foi contado. Continue se ainda tiver caixa, ou clique em Finalizar.`,
-            photoUrl: data.photo_url ?? undefined,
           });
         } else {
           setFeedback({
             state: over > 0 ? 'warning' : 'success',
             title: over > 0 ? '⚠️ Bipado acima da NF' : '✓ Bipagem registrada',
             message: `${data.product_name ?? data.sku} — ${data.items_remaining ?? '?'} restante(s)`,
-            photoUrl: data.photo_url ?? undefined,
           });
         }
 
@@ -926,15 +948,14 @@ export default function ScannerPage() {
       } else if (data.status === 'inactive') {
         setFeedback({ state: 'error', title: '✗ NF inativada', message: data.message });
         toast.error(data.message, { duration: 6000 });
+        // Fecha a NF e continua na bipagem; a lista é recarregada pela troca de fase.
         setActiveOrderId(null);
-        setTimeout(() => navigate('/manuseios'), 2500);
       } else if (data.status === 'discontinued_sku') {
         // Segunda camada de defesa (13/09/2026) — na prática a NF já deveria
         // estar fora do manuseio antes de chegar aqui.
         setFeedback({ state: 'error', title: '✗ SKU descontinuado', message: data.message });
         toast.error(data.message, { duration: 8000 });
         setActiveOrderId(null);
-        setTimeout(() => navigate('/manuseios'), 2500);
       } else {
         setFeedback({ state: 'error', title: '✗ Código inválido', message: data.message ?? 'Produto não pertence a este pedido' });
       }
@@ -977,6 +998,52 @@ export default function ScannerPage() {
     if (e.key === 'Enter' || e.key === 'Tab') {
       e.preventDefault();
       inputRef.current?.focus();
+    }
+  };
+
+  // ── Pesquisa na lista de NFs ────────────────────────────────
+
+  const searchQuery = normalizeText(nfSearch.trim());
+  // Procura em TODAS as NFs, inclusive as escondidas pelos filtros.
+  const searchResults = searchQuery
+    ? localOrders.filter(o =>
+        String(o.nf_number).toLowerCase().includes(searchQuery)
+        || normalizeText(o.customer_name || '').includes(searchQuery))
+    : [];
+  const sessionSellers = Array.from(new Set(localOrders.map(o => o.seller).filter(Boolean))) as string[];
+  const activeFilterCount = hiddenSkus.length + (isAdmin && showInactive ? 1 : 0);
+
+  const clearSearchIdle = () => window.clearTimeout(searchIdleRef.current);
+  const armSearchIdle = () => {
+    clearSearchIdle();
+    searchIdleRef.current = window.setTimeout(() => {
+      if (document.activeElement === searchRef.current) inputRef.current?.focus();
+    }, SEARCH_IDLE_MS);
+  };
+  useEffect(() => clearSearchIdle, []);
+
+  // Abriu uma NF (bipagem ou consulta): a pesquisa já cumpriu o papel.
+  useEffect(() => { setNfSearch(''); }, [activeOrderId, auditOrder?.id]);
+  // Resultado novo começa do alto.
+  useEffect(() => { listRef.current?.scrollTo({ top: 0 }); }, [searchQuery]);
+
+  // Enter só filtra. A exceção é leitura que caiu aqui por engano: chave de 44
+  // dígitos, ou código de produto da NF aberta que não bate com nenhuma NF
+  // (código curto como "09" também é pedaço de número — aí é pesquisa, para não
+  // registrar um bipe sem querer).
+  const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Escape') { inputRef.current?.focus(); return; }
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const value = nfSearch.trim();
+    if (!value) { inputRef.current?.focus(); return; }
+    const isNfeKey = /^\d{44}$/.test(value);
+    const isOpenProduct = isBipandoView && searchResults.length === 0
+      && !!activeOrder?.items.some(it => it.barcode_seller?.trim().toLowerCase() === value.toLowerCase());
+    if (isNfeKey || isOpenProduct) {
+      setNfSearch('');
+      inputRef.current?.focus();
+      handleScan(value);
     }
   };
 
@@ -1048,7 +1115,6 @@ export default function ScannerPage() {
       setShowInterruptDialog(false);
       setInterruptReason('');
       setFeedback({ state: 'idle', title: '', message: '' });
-      setLastScannedSku(undefined);
       qc.invalidateQueries(['session-orders', sessionId, sellerId]);
     } catch (err: any) {
       toast.error(err?.response?.data?.detail || (isEntradaOrder ? 'Erro ao pausar' : 'Erro ao interromper'));
@@ -1180,7 +1246,6 @@ export default function ScannerPage() {
       if (!isFromNf || targetId === activeOrder?.id) {
         setActiveOrderId(null);
         setFeedback({ state: 'idle', title: '', message: '' });
-        setLastScannedSku(undefined);
       }
       qc.invalidateQueries(['session-orders', sessionId, sellerId]);
     } catch (err: any) {
@@ -1292,24 +1357,24 @@ export default function ScannerPage() {
   const feedbackBg: Record<FeedbackState, string> = {
     idle: 'border-line bg-surface-2',
     success: 'border-ok/50 bg-ok-soft',
-    error: 'border-bad/50 bg-bad-soft',
-    warning: 'border-warn/50 bg-warn-soft',
+    error: 'border-2 border-red-400 bg-red-700',
+    warning: 'border-2 border-warn bg-warn-soft',
   };
 
   const feedbackTextColor: Record<FeedbackState, string> = {
     idle: 'text-t4',
     success: 'text-ok',
-    error: 'text-bad',
+    error: 'text-white',
     warning: 'text-warn',
   };
 
   const feedbackIcon: Record<FeedbackState, React.ReactNode> = {
     idle: scanPhase === 'nfe'
-      ? <KeyRound size={28} className="text-t5" />
-      : <ScanLine size={28} className="text-t5" />,
-    success: <CheckCircle size={28} className="text-ok" />,
-    error: <XCircle size={28} className="text-bad" />,
-    warning: <AlertTriangle size={28} className="text-warn" />,
+      ? <KeyRound size={20} className="text-t5 flex-shrink-0" />
+      : <ScanLine size={20} className="text-t5 flex-shrink-0" />,
+    success: <CheckCircle size={20} className="text-ok flex-shrink-0" />,
+    error: <XCircle size={20} className="text-white flex-shrink-0" />,
+    warning: <AlertTriangle size={20} className="text-warn flex-shrink-0" />,
   };
 
   // ── Sem sessionId: redireciona para Manuseios ──────────────────────────────
@@ -1323,149 +1388,181 @@ export default function ScannerPage() {
     <div className="flex h-screen bg-app text-t1 overflow-hidden">
 
       {/* ── LEFT: order list ─────────────────────────── */}
-      <aside className="w-60 bg-surface border-r border-line-soft flex flex-col flex-shrink-0">
+      <aside className="w-[240px] bg-surface border-r border-line-soft flex flex-col flex-shrink-0">
         {/* Header */}
-        <div className="p-4 border-b border-line-soft">
-          <div className="flex items-center gap-2 mb-1">
-            <Logo size={32} />
-            <div className="flex-1 min-w-0">
-              <p className="text-xs font-bold text-t1">Sessão #{sessionId}</p>
-              <p className="text-[10px] text-t4">Bipagem</p>
-            </div>
-            <ThemeToggle />
+        <div className="px-2.5 py-2 border-b border-line-soft">
+          <div className="flex items-baseline justify-between gap-2">
+            <p className="text-[15px] font-bold truncate text-brand" title={sessionSellers.join(' · ')}>
+              {/* Vários sellers: o nome de cada um aparece na própria nota */}
+              {sessionSellers.length > 1 ? `${sessionSellers.length} sellers` : sessionSellers[0] || 'Bipagem'}
+            </p>
+            <p className="text-[10px] text-t4 whitespace-nowrap">Sessão #{sessionId}</p>
           </div>
-          {/* Sellers presentes na sessão */}
-          {(() => {
-            const uniqueSellers = Array.from(new Set(localOrders.map(o => o.seller).filter(Boolean)));
-            return uniqueSellers.length > 0 ? (
-              <p className="text-[9px] mt-1.5 font-medium truncate" style={{ color: 'rgb(var(--brand))' }}>
-                {uniqueSellers.join(' · ')}
-              </p>
-            ) : null;
-          })()}
-          {/* Seller filter banner */}
-          {sellerId && localOrders.length > 0 && (() => {
-            const sellerName = localOrders.find(o => o.seller_id === sellerId)?.seller;
-            return sellerName ? (
-              <div className="mt-1.5 flex items-center gap-1.5 px-2 py-1 rounded-lg text-[9px] font-semibold"
-                style={{ background: 'rgba(123,99,232,0.15)', color: 'rgb(var(--brand))', border: '1px solid rgba(123,99,232,0.25)' }}>
-                <span>Filtrando:</span>
-                <span className="truncate">{sellerName}</span>
-              </div>
-            ) : null;
-          })()}
-          {/* Filtro local por situação: todas / só não bipadas / só bipadas */}
-          {localOrders.length > 0 && (
-            <div className="mt-1.5 px-2 py-1.5 rounded-lg text-[9px]"
-              style={{ background: 'rgba(123,99,232,0.08)', border: '1px solid rgba(123,99,232,0.20)' }}>
-              <div className="mb-1">
-                <span className="font-semibold text-t3">Mostrar NFs</span>
-              </div>
-              <select
-                value={statusView}
-                onChange={e => setStatusView(e.target.value as 'todas' | 'nao_bipadas' | 'bipadas')}
-                className="w-full bg-surface-2 border border-line-soft rounded px-1.5 py-1 text-[9px] text-t2"
-              >
-                <option value="todas">Todas</option>
-                <option value="nao_bipadas">Só não bipadas</option>
-                <option value="bipadas">Só bipadas</option>
-              </select>
-              {statusHiddenCount > 0 && (
-                <p className="mt-1 text-warn font-semibold">
-                  {statusHiddenCount} NF(s) escondida(s)
-                </p>
-              )}
-            </div>
+          {sessionDateLabel && (
+            <span
+              title={`Enviado em ${sessionDateLabel}`}
+              className="inline-flex items-center gap-1.5 mt-1.5 px-3 py-1 rounded-lg bg-violet-600 text-white text-[15px] font-extrabold"
+            >
+              <CalendarDays size={15} /> {sessionDateLabel}
+            </span>
           )}
-          {/* Filtro local: esconder NFs que contêm um SKU (ex.: produto que o
-              seller ainda não enviou). Só visual, só neste login, some ao sair. */}
-          {skuOptions.length > 0 && (
-            <div className="mt-1.5 px-2 py-1.5 rounded-lg text-[9px]"
-              style={{ background: 'rgba(123,99,232,0.08)', border: '1px solid rgba(123,99,232,0.20)' }}>
-              <div className="flex items-center justify-between mb-1">
-                <span className="font-semibold text-t3">Esconder NFs com o SKU</span>
-                {hiddenSkus.length > 0 && (
-                  <button onClick={() => setHiddenSkus([])}
-                    className="text-t5 hover:text-bad font-semibold">Limpar</button>
-                )}
-              </div>
-              <select
-                value=""
-                onChange={e => {
-                  const v = e.target.value;
-                  if (v && !hiddenSkus.includes(v)) setHiddenSkus(prev => [...prev, v]);
-                }}
-                className="w-full bg-surface-2 border border-line-soft rounded px-1.5 py-1 text-[9px] text-t2"
+          <div className="w-full bg-surface-2 rounded-full h-1.5 mt-2">
+            <div className="bg-violet-500 h-1.5 rounded-full transition-all" style={{ width: `${sessionPct}%` }} />
+          </div>
+          <p className="mt-1 text-[11px] text-t2" title={`${sessionPct}% da sessão`}>
+            <b className="text-t1">{doneOrders}</b> de <b className="text-t1">{totalOrders}</b> {totalOrders === 1 ? 'nota feita' : 'notas feitas'}
+          </p>
+
+          {/* Pesquisa: número da nota (acha também pelo nome do cliente) */}
+          <div className="relative mt-2">
+            <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-t4 pointer-events-none" />
+            <input
+              ref={searchRef}
+              type="text"
+              value={nfSearch}
+              onChange={e => { setNfSearch(e.target.value); armSearchIdle(); }}
+              onKeyDown={handleSearchKeyDown}
+              onFocus={armSearchIdle}
+              onBlur={clearSearchIdle}
+              placeholder="Número da nota"
+              aria-label="Pesquisar nota pelo número"
+              autoComplete="off"
+              className="w-full h-8 bg-surface-2 border border-line rounded-lg pl-8 pr-7 text-sm font-semibold text-t1 placeholder-t4 placeholder:font-normal outline-none focus:ring-2 focus:ring-violet-500 focus:border-violet-500"
+            />
+            {nfSearch && (
+              <button
+                onClick={() => { setNfSearch(''); inputRef.current?.focus(); }}
+                title="Limpar pesquisa"
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-t4 hover:text-t1"
               >
-                <option value="">+ escolher SKU…</option>
-                {skuOptions
-                  .filter(o => !hiddenSkus.includes(o.sku))
-                  .map(o => (
-                    <option key={o.sku} value={o.sku}>
-                      {o.sku}{o.name ? ` — ${o.name}` : ''}
-                    </option>
-                  ))}
-              </select>
-              {hiddenSkus.length > 0 && (
-                <div className="flex flex-wrap gap-1 mt-1.5">
-                  {hiddenSkus.map(sku => (
-                    <span key={sku}
-                      className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-semibold"
-                      style={{ background: 'rgba(123,99,232,0.18)', color: 'rgb(var(--brand))' }}>
-                      {sku}
-                      <button onClick={() => setHiddenSkus(prev => prev.filter(s => s !== sku))}
-                        className="hover:text-bad"><X size={9} /></button>
-                    </span>
-                  ))}
+                <X size={13} />
+              </button>
+            )}
+          </div>
+
+          {/* Situação (só visual, não bloqueia abrir) + demais filtros */}
+          <div className="flex items-center gap-1.5 mt-1.5">
+            <div className="flex flex-1 bg-surface-2 rounded-lg p-0.5">
+              {STATUS_VIEWS.map(v => (
+                <button
+                  key={v.value}
+                  onClick={() => { setStatusView(v.value); inputRef.current?.focus(); }}
+                  title={v.hint}
+                  className={`flex-1 py-1 rounded-md text-[11px] font-semibold transition ${
+                    statusView === v.value ? 'bg-violet-600 text-white' : 'text-t3 hover:text-t1'
+                  }`}
+                >
+                  {v.label}
+                </button>
+              ))}
+            </div>
+            {(skuOptions.length > 0 || isAdmin) && (
+              <button
+                onClick={() => { setShowFilters(s => !s); inputRef.current?.focus(); }}
+                aria-expanded={showFilters}
+                className={`flex items-center gap-1 h-7 px-2 rounded-lg border text-[11px] font-semibold transition ${
+                  showFilters ? 'border-violet-400 text-brand bg-violet-500/15' : 'border-line text-t3 hover:text-t1'
+                }`}
+              >
+                Filtros
+                {activeFilterCount > 0 && (
+                  <span className="min-w-[15px] px-1 rounded-full bg-amber-400 text-[9px] font-black text-gray-900 text-center">
+                    {activeFilterCount}
+                  </span>
+                )}
+              </button>
+            )}
+          </div>
+
+          {showFilters && (
+            <div className="mt-1.5 p-2 rounded-lg bg-surface-2 border border-line text-[10px]">
+              {/* Filtro local: esconder NFs que contêm um SKU (ex.: produto que o
+                  seller ainda não enviou). Só visual, só neste login, some ao sair. */}
+              {skuOptions.length > 0 && (
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="font-semibold text-t2">Esconder NFs com o SKU</span>
+                    {hiddenSkus.length > 0 && (
+                      <button onClick={() => { setHiddenSkus([]); inputRef.current?.focus(); }}
+                        className="text-t4 hover:text-bad font-semibold">Limpar</button>
+                    )}
+                  </div>
+                  <select
+                    value=""
+                    onChange={e => {
+                      const v = e.target.value;
+                      if (v && !hiddenSkus.includes(v)) setHiddenSkus(prev => [...prev, v]);
+                      inputRef.current?.focus();
+                    }}
+                    className="w-full bg-surface border border-line rounded px-1.5 py-1 text-[10px] text-t2"
+                  >
+                    <option value="">+ escolher SKU…</option>
+                    {skuOptions
+                      .filter(o => !hiddenSkus.includes(o.sku))
+                      .map(o => (
+                        <option key={o.sku} value={o.sku}>
+                          {o.sku}{o.name ? ` — ${o.name}` : ''}
+                        </option>
+                      ))}
+                  </select>
+                  {hiddenSkus.length > 0 && (
+                    <div className="flex flex-wrap gap-1 mt-1.5">
+                      {hiddenSkus.map(sku => (
+                        <span key={sku}
+                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded font-semibold text-brand bg-violet-500/15">
+                          {sku}
+                          <button onClick={() => { setHiddenSkus(prev => prev.filter(s => s !== sku)); inputRef.current?.focus(); }}
+                            className="hover:text-bad"><X size={9} /></button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
-              {hiddenOrderIds.size > 0 && (
-                <p className="mt-1 text-warn font-semibold">
-                  {hiddenOrderIds.size} NF(s) escondida(s)
-                </p>
+              {isAdmin && (
+                <label className={`flex items-center gap-1.5 text-t2 cursor-pointer select-none ${skuOptions.length > 0 ? 'mt-2 pt-2 border-t border-line' : ''}`}>
+                  <input
+                    type="checkbox"
+                    checked={showInactive}
+                    onChange={e => { setShowInactive(e.target.checked); inputRef.current?.focus(); }}
+                    className="w-3 h-3 accent-violet-500"
+                  />
+                  Só NFs inativas
+                </label>
               )}
             </div>
           )}
-          <div className="mt-2">
-            <div className="flex justify-between text-[10px] text-t4 mb-1">
-              <span>{doneOrders}/{totalOrders} pedidos</span>
-              <span>{sessionPct}%</span>
-            </div>
-            <div className="w-full bg-surface-2 rounded-full h-1.5">
-              <div className="bg-violet-500 h-1.5 rounded-full transition-all" style={{ width: `${sessionPct}%` }} />
-            </div>
-          </div>
+
+          {searchQuery ? (
+            <p className="mt-1.5 text-[10px] text-t3">
+              {searchResults.length} nota{searchResults.length === 1 ? '' : 's'} encontrada{searchResults.length === 1 ? '' : 's'}
+            </p>
+          ) : hiddenOrderIds.size + statusHiddenCount > 0 && (
+            <p className="mt-1.5 text-[10px] font-semibold text-warn">
+              {hiddenOrderIds.size + statusHiddenCount} NF(s) escondida(s) pelo filtro
+            </p>
+          )}
         </div>
 
         {/* Order list — clicar abre a bipagem (NF em aberto) ou a consulta */}
-        <div className="flex-1 overflow-y-auto p-2">
-          <div className="flex items-center justify-between px-2 mb-2">
-            <p className="text-[9px] text-t5 uppercase tracking-widest">Pedidos da sessão</p>
-            {isAdmin && (
-              <label className="flex items-center gap-1 text-[9px] text-t4 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={showInactive}
-                  onChange={e => setShowInactive(e.target.checked)}
-                  className="w-3 h-3 accent-violet-500"
-                />
-                Só NFs inativas
-              </label>
-            )}
-          </div>
+        <div ref={listRef} className="flex-1 overflow-y-auto p-1.5">
           {isLoading ? (
             <p className="text-xs text-t4 text-center py-4">Carregando...</p>
           ) : isError ? (
             <p className="text-xs text-bad text-center py-4 px-2">
               {(error as any)?.response?.data?.detail || 'Erro ao carregar'}
             </p>
-          ) : visibleOrders.length === 0 && localOrders.length > 0 ? (
-            <p className="text-[10px] text-t4 text-center py-4 px-2">
+          ) : searchQuery && searchResults.length === 0 ? (
+            <p className="text-[11px] text-t4 text-center py-4 px-2">
+              Nenhuma nota encontrada. Se isto era uma bipagem, ela não foi registrada.
+            </p>
+          ) : !searchQuery && visibleOrders.length === 0 && localOrders.length > 0 ? (
+            <p className="text-[11px] text-t4 text-center py-4 px-2">
               {statusView !== 'todas' && hiddenOrderIds.size === 0
                 ? (statusView === 'nao_bipadas' ? 'Não há NFs pendentes.' : 'Nenhuma NF bipada ainda.')
                 : 'Todas as NFs estão escondidas pelos filtros.'}
             </p>
-          ) : visibleOrders.map(order => {
+          ) : (searchQuery ? searchResults : visibleOrders).map(order => {
             const isActive = order.id === activeOrderId;
             const pct = order.items_total > 0 ? Math.round((order.items_scanned / order.items_total) * 100) : 0;
             const dotColor = order.is_inactive ? 'bg-red-500/60'
@@ -1473,24 +1570,40 @@ export default function ScannerPage() {
               : order.status === 'scanning' ? 'bg-blue-400'
               : order.status === 'interrupted' ? 'bg-orange-400'
               : 'bg-gray-600';
+            // A pesquisa também acha o que os filtros escondem — e avisa.
+            const hiddenReason = !searchQuery ? null
+              : hiddenOrderIds.has(order.id) ? 'escondida pelo filtro de SKU'
+              : hiddenByStatus(order) ? `fora de "${STATUS_VIEWS.find(v => v.value === statusView)?.label}"`
+              : null;
+            const number = String(order.nf_number);
+            const at = searchQuery ? number.toLowerCase().indexOf(searchQuery) : -1;
+            const numberLabel = at < 0 ? number : (
+              <>
+                {number.slice(0, at)}
+                <mark className="bg-violet-600 text-white rounded-sm">{number.slice(at, at + searchQuery.length)}</mark>
+                {number.slice(at + searchQuery.length)}
+              </>
+            );
+            // Com um seller só, o nome já está no alto da coluna.
+            const showSeller = sessionSellers.length > 1 && !!order.seller;
 
             if (order.is_inactive) {
               return (
                 <div key={order.id}
-                  className="p-2.5 rounded-lg mb-1 border border-bad/10 bg-red-500/5 opacity-60">
-                  <div className="flex items-center gap-2 mb-0.5">
+                  className="px-2.5 py-1.5 rounded-lg mb-1 border border-bad/10 bg-red-500/5 opacity-60">
+                  <div className="flex items-center gap-1.5">
                     <div className={`w-2 h-2 rounded-full flex-shrink-0 ${dotColor}`} />
-                    <p className="text-[10px] font-mono text-t3 truncate flex-1">NF {order.nf_number}</p>
-                    <span className="text-[9px] font-semibold text-bad/70">inativa</span>
+                    <p className="text-[17px] leading-tight font-mono font-bold text-t2 truncate flex-1">{numberLabel}</p>
+                    <span className="text-[10px] font-semibold text-bad/70">inativa</span>
                   </div>
-                  {order.seller && (
-                    <p className="text-[9px] font-medium pl-4 truncate" style={{ color: 'rgb(var(--brand))' }}>{order.seller}</p>
+                  {showSeller && (
+                    <p className="text-[10px] font-medium pl-3.5 truncate text-brand">{order.seller}</p>
                   )}
-                  <p className="text-xs text-t2 truncate pl-4">{order.customer_name}</p>
+                  <p className="text-xs text-t2 truncate pl-3.5">{order.customer_name}</p>
                   <button
                     onClick={() => handleReactivateOrder(order.id)}
                     disabled={reactivatingId === order.id}
-                    className="mt-1.5 ml-4 flex items-center gap-1 text-[9px] font-semibold text-ok hover:text-ok disabled:opacity-40"
+                    className="mt-1 ml-3.5 flex items-center gap-1 text-[10px] font-semibold text-ok hover:text-ok disabled:opacity-40"
                   >
                     <RotateCcw size={10} /> {reactivatingId === order.id ? 'Reativando...' : 'Reativar'}
                   </button>
@@ -1503,57 +1616,66 @@ export default function ScannerPage() {
             return (
               <div key={order.id}
                 // NF concluída/interrompida não reabre: o clique é a consulta.
-                onClick={() => (isAuditable ? handleListConsult(order) : handleListOpen(order))}
+                onClick={() => {
+                  if (isActive) setNfSearch('');
+                  if (isAuditable) handleListConsult(order); else handleListOpen(order);
+                }}
                 title={isAuditable ? 'Clique para consultar' : 'Clique para abrir esta NF'}
-                className={`group p-2.5 rounded-lg mb-1 border transition cursor-pointer hover:border-violet-500/30 ${isActive ? 'bg-violet-600/15 border-ok/30' : 'border-transparent hover:bg-surface-2'}`}>
-                <div className="flex items-center gap-2 mb-0.5">
+                className={`group px-2.5 py-1 rounded-lg mb-[3px] border transition cursor-pointer hover:border-violet-500/40 ${isActive ? 'bg-violet-600/20 border-ok/40' : 'border-transparent bg-surface-2/60'}`}>
+                <div className="flex items-center gap-1.5">
                   <div className={`w-2 h-2 rounded-full flex-shrink-0 ${dotColor}`} />
-                  <p className="text-[10px] font-mono text-t3 truncate flex-1">NF {order.nf_number}</p>
-                  <span className="text-[9px] text-t4">{pct}%</span>
-                  {isAdmin && order.file_type === 'entrada' && !isAuditable && (
-                    <button
-                      onClick={(e) => { e.stopPropagation(); handleOpenFromNf(order.id); }}
-                      disabled={finalizingEntry}
-                      title="Admin: lançar tudo pela NF, sem bipar"
-                      className="opacity-0 group-hover:opacity-100 text-[9px] font-semibold text-warn hover:underline transition disabled:opacity-40"
-                    >
-                      Lançar pela NF
-                    </button>
-                  )}
+                  <p className="text-[17px] leading-tight font-mono font-bold text-t1 truncate flex-1">{numberLabel}</p>
                   {isAdmin && (
                     <button
                       onClick={(e) => { e.stopPropagation(); setDeactivateTarget(order); setDeactivateReason(''); }}
                       title="Inativar NF"
                       className="opacity-0 group-hover:opacity-100 text-t5 hover:text-bad transition"
                     >
-                      <Ban size={11} />
+                      <Ban size={12} />
                     </button>
                   )}
+                  <span className="text-[11px] font-bold text-t3">{pct}%</span>
                 </div>
-                {order.seller && (
-                  <p className="text-[9px] font-medium pl-4 truncate" style={{ color: 'rgb(var(--brand))' }}>{order.seller}</p>
+                {showSeller && (
+                  <p className="text-[10px] font-medium pl-3.5 truncate text-brand">{order.seller}</p>
                 )}
-                <p className="text-xs text-t2 truncate pl-4">{order.customer_name}</p>
+                <p className="text-xs text-t2 truncate pl-3.5" title={order.customer_name}>{order.customer_name}</p>
+                {hiddenReason && (
+                  <p className="ml-3.5 mt-0.5 inline-block rounded bg-warn-soft px-1.5 text-[10px] font-semibold text-warn">{hiddenReason}</p>
+                )}
+                {isAdmin && order.file_type === 'entrada' && !isAuditable && (
+                  <button
+                    onClick={(e) => { e.stopPropagation(); handleOpenFromNf(order.id); }}
+                    disabled={finalizingEntry}
+                    title="Admin: lançar tudo pela NF, sem bipar"
+                    className="hidden group-hover:block pl-3.5 text-[10px] font-semibold text-warn hover:underline disabled:opacity-40"
+                  >
+                    Lançar pela NF
+                  </button>
+                )}
                 {/* Só na SAÍDA: na entrada a transportadora deixou de bloquear
                     (24/08/2026), então o aviso apontaria um impedimento que não
                     existe — e o operador iria atrás de resolver algo à toa. */}
                 {!order.carrier && order.status !== 'completed' && order.file_type !== 'entrada' && (
-                  <p className="text-[9px] font-semibold text-warn pl-4 mt-0.5">🚚 sem transportadora</p>
+                  <p className="text-[10px] font-semibold text-warn pl-3.5">🚚 sem transportadora</p>
                 )}
                 {order.is_paused && (
-                  <p className="text-[9px] font-semibold text-info pl-4 mt-0.5">⏸ conferência pausada</p>
+                  <p className="text-[10px] font-semibold text-info pl-3.5">⏸ conferência pausada</p>
                 )}
-                <div className="w-full bg-surface-2 rounded-full h-0.5 mt-1.5 ml-4">
-                  <div className={`h-0.5 rounded-full ${order.status === 'completed' ? 'bg-green-400' : 'bg-blue-400'}`}
-                    style={{ width: `${Math.min(100, pct)}%` }} />
-                </div>
               </div>
             );
           })}
         </div>
 
         {/* Actions */}
-        <div className="p-3 border-t border-line-soft">
+        <div className="p-2 border-t border-line-soft">
+          <div className="flex items-center justify-between gap-2 mb-1.5">
+            <p className="text-[10px] text-t4 truncate" title={user?.name}>
+              <span className="font-medium">{user?.name}</span>
+              <span className="text-t5 capitalize"> · {user?.role}</span>
+            </p>
+            <ThemeToggle className="!w-7 !h-7 flex-shrink-0" />
+          </div>
           <button
             onClick={() => {
               if (isBipandoView) {
@@ -1578,55 +1700,153 @@ export default function ScannerPage() {
         </div>
       </aside>
 
-      {/* ── CENTER: scanning area ─────────────────────── */}
+      {/* ── CENTER: cabeçalho + log no alto, produtos na largura toda ── */}
       <main className="flex-1 flex flex-col min-w-0 overflow-hidden">
 
-        {/* Fixed header */}
-        <div className="flex-shrink-0 p-5 border-b border-line-soft bg-surface/60 backdrop-blur">
-          {displayOrder ? (
-            <div>
-              {isAuditView && (
-                <div className="flex items-center gap-1.5 mb-2 text-[11px] font-semibold text-warn">
-                  🔒 Consulta somente leitura — {displayOrder.status === 'interrupted' ? 'NF interrompida' : 'NF concluída'}, nada aqui altera o pedido ou o estoque
-                </div>
-              )}
-              <div className="flex items-start justify-between mb-3">
-                <div>
-                  <div className="flex items-center gap-2 mb-1.5 flex-wrap">
-                    <span className="text-[10px] font-mono text-t4">NF {displayOrder.nf_number}</span>
-                    {displayOrder.carrier && (
-                      <span
-                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-sm font-bold"
-                        style={{ background: 'rgba(61,217,164,0.15)', color: 'rgb(var(--ok))', border: '1px solid rgba(61,217,164,0.30)' }}
-                      >
-                        🚚 {displayOrder.carrier}
-                      </span>
-                    )}
-                    {/* Caixa usada — só em SAÍDA (ver showBoxBadge). Não existe em modo consulta.
-                        Padronizado: só botões da lista canônica, sem escrita manual. */}
-                    {!isAuditView && showBoxBadge && (
-                      <span className="inline-flex items-center gap-1.5 flex-wrap">
+        <div className="flex flex-shrink-0 border-b border-line">
+
+          {/* Cabeçalho de altura constante (min-h): o campo de leitura e o log não
+              pulam entre "aguardando", saída, entrada e consulta. */}
+          <div className="flex-1 min-w-0 flex flex-col gap-1.5 px-3.5 py-2 min-h-[234px] bg-surface/60">
+            {displayOrder ? (
+              <>
+                {/* Etiquetas e botões numa linha; o nome embaixo usa a largura toda
+                    (na entrada os botões espremiam o nome). */}
+                <div className="flex items-center gap-2">
+                    <div className="flex-1 min-w-0 flex items-center gap-2 flex-wrap">
+                      <span className="text-[10px] font-mono text-t3 border border-line rounded-md px-1.5 py-0.5">NF {displayOrder.nf_number}</span>
+                      {displayOrder.carrier && (
                         <span
-                          className={
-                            'inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-bold'
-                            + (awaitingBox ? ' animate-pulse' : '')
-                          }
-                          style={
-                            awaitingBox
-                              ? { background: 'rgba(239,68,68,0.22)', color: 'rgb(var(--bad))', border: '1px solid rgba(239,68,68,0.55)' }
-                              : (boxUsed || boxSuggested)
-                                ? { background: 'rgba(123,99,232,0.18)', color: 'rgb(var(--brand))', border: '1px solid rgba(123,99,232,0.35)' }
-                                : { background: 'rgba(239,68,68,0.15)', color: 'rgb(var(--bad))', border: '1px solid rgba(239,68,68,0.35)' }
-                          }
-                          title={awaitingBox
-                            ? 'Caixa obrigatória — todos os itens já foram bipados, falta escolher a caixa para concluir a NF'
-                            : 'Caixa sugerida pelo algoritmo — clique num botão para ajustar'}
+                          className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold"
+                          style={{ background: 'rgba(61,217,164,0.15)', color: 'rgb(var(--ok))', border: '1px solid rgba(61,217,164,0.30)' }}
                         >
-                          📦 {boxUsed || boxSuggested || 'N.A'}
+                          🚚 {displayOrder.carrier}
                         </span>
-                        {CANONICAL_BOXES.map(n => {
-                          const isProprio = (PROPRIO_BOXES as readonly string[]).includes(n);
-                          const label = n === 'Próprio Saco de Embarque' ? 'P.Saco' : n;
+                      )}
+                      {displayOrder.seller && (
+                        <span className="text-xs font-bold" style={{ color: 'rgb(var(--brand))' }}>{displayOrder.seller}</span>
+                      )}
+                    </div>
+                  <div className="flex items-center justify-end gap-1.5 flex-wrap flex-shrink-0 max-w-[75%]">
+                    {displayOrder.seller_id && (
+                      <button
+                        onClick={() => window.open(
+                          `${(import.meta as any).env?.VITE_API_URL || 'http://localhost:8000'}/cadastros/sellers/${displayOrder.seller_id}/experience-file`,
+                          '_blank'
+                        )}
+                        className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs border rounded-lg transition"
+                        style={{ color: 'rgb(var(--brand))', borderColor: 'rgba(123,99,232,0.30)', background: 'rgba(123,99,232,0.10)' }}
+                        title="Ver roteiro de experiência deste seller"
+                      >
+                        ✨ Experiência
+                      </button>
+                    )}
+                    {isAuditView ? (
+                      <button onClick={closeAudit}
+                        className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs text-t3 border border-line hover:border-line-soft rounded-lg transition">
+                        <X size={12} /> Fechar consulta
+                      </button>
+                    ) : (
+                      <>
+                        {/* Finalizar só existe na ENTRADA: é ele que dispara a
+                            conferência e faz o estoque entrar pela contagem.
+                            Fica sempre habilitado — a carga pode ter vindo
+                            faltando muito e o operador precisa poder encerrar. */}
+                        {isAdmin && isEntradaOrder && activeOrder && (
+                          <button
+                            onClick={() => handleOpenFromNf(activeOrder.id)}
+                            disabled={finalizingEntry}
+                            className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-warn border border-warn/40 hover:border-warn rounded-lg transition disabled:opacity-50"
+                            title="Admin: lança o estoque pela quantidade da NF, ignorando a bipagem"
+                          >
+                            Lançar tudo pela NF (sem bipar)
+                          </button>
+                        )}
+                        {isEntradaOrder && scanPhase === 'product' && (
+                          <button
+                            onClick={handleOpenEntryConference}
+                            disabled={finalizingEntry}
+                            className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold text-ok border border-ok/40 hover:border-ok bg-ok-soft rounded-lg transition disabled:opacity-50"
+                            title="Conferir o que foi contado e lançar no estoque"
+                          >
+                            <CheckCircle size={12} /> {finalizingEntry ? 'Conferindo...' : 'Finalizar'}
+                          </button>
+                        )}
+                        <button onClick={() => (needsBoxToInterrupt ? flashBoxAlert() : setShowInterruptDialog(true))}
+                          className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs text-warn border border-warn/25 hover:border-warn/50 rounded-lg transition">
+                          <Pause size={12} /> {isEntradaOrder ? 'Pausar' : 'Interromper'}
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 min-w-0">
+                  <h2 className="min-w-0 text-[19px] leading-tight font-black text-t1 truncate" title={displayOrder.customer_name}>
+                    {displayOrder.customer_name}
+                  </h2>
+                  {/* Caixa da NF (N.A, sugerida ou escolhida) — só em SAÍDA aberta */}
+                  {!isAuditView && showBoxBadge && (
+                    <span
+                      className={
+                        'flex-shrink-0 inline-flex items-center gap-1 px-2.5 h-6 rounded-full text-[13px] font-bold whitespace-nowrap'
+                        + (awaitingBox ? ' animate-pulse' : '')
+                      }
+                      style={
+                        awaitingBox
+                          ? { background: 'rgba(239,68,68,0.22)', color: 'rgb(var(--bad))', border: '1px solid rgba(239,68,68,0.55)' }
+                          : (boxUsed || boxSuggested)
+                            ? { background: 'rgba(123,99,232,0.18)', color: 'rgb(var(--brand))', border: '1px solid rgba(123,99,232,0.35)' }
+                            : { background: 'rgba(239,68,68,0.15)', color: 'rgb(var(--bad))', border: '1px solid rgba(239,68,68,0.35)' }
+                      }
+                      title={awaitingBox
+                        ? 'Caixa obrigatória — todos os itens já foram bipados, falta escolher a caixa para concluir a NF'
+                        : 'Caixa sugerida pelo algoritmo — clique num botão para ajustar'}
+                    >
+                      📦 {boxUsed || boxSuggested || 'N.A'}
+                    </span>
+                  )}
+                </div>
+
+                {isAuditView && (
+                  <div className="flex items-center gap-1.5 text-[11px] font-semibold text-warn">
+                    🔒 Consulta somente leitura — {displayOrder.status === 'interrupted' ? 'NF interrompida' : 'NF concluída'}, nada aqui altera o pedido ou o estoque
+                  </div>
+                )}
+
+                {/* Progresso */}
+                {(() => {
+                  const remaining = displayOrder.items.reduce((sum, it) => sum + Math.max(0, it.quantity - it.scanned), 0);
+                  return (
+                    <div className="flex items-center gap-2.5 text-[11px] text-t3 whitespace-nowrap">
+                      <span className={`font-bold uppercase tracking-wider ${remaining > 0 ? 'text-brand' : 'text-t4'}`}>
+                        {remaining > 0
+                          ? `${remaining} peça${remaining > 1 ? 's' : ''} restante${remaining > 1 ? 's' : ''}`
+                          : 'Concluído'}
+                      </span>
+                      <div className="flex-1 bg-surface-2 rounded-full h-1.5">
+                        {/* Clamp em 100%: na entrada o bipado pode passar do previsto
+                            (excedente) e a barra vazaria do container. Os números reais
+                            continuam visíveis ao lado. */}
+                        <div className={`h-1.5 rounded-full transition-all ${displayOrder.status === 'completed' ? 'bg-green-500' : 'bg-blue-500'}`}
+                          style={{ width: displayOrder.items_total > 0 ? `${Math.min(100, Math.round(displayOrder.items_scanned / displayOrder.items_total * 100))}%` : '0%' }} />
+                      </div>
+                      <span>{displayOrder.items_scanned} bipados de {displayOrder.items_total}</span>
+                    </div>
+                  );
+                })()}
+
+                {/* Caixas — só em SAÍDA (ver showBoxBadge). Não existem em modo consulta.
+                    Padronizado: só botões da lista canônica, sem escrita manual.
+                    Uma linha com as da Kiwkiw, outra com as próprias do seller. */}
+                {!isAuditView && showBoxBadge && (
+                  <div className="flex flex-col gap-1">
+                    {[
+                      CANONICAL_BOXES.filter(n => !(PROPRIO_BOXES as readonly string[]).includes(n)),
+                      PROPRIO_BOXES,
+                    ].map((row, rowIndex) => (
+                      <div key={rowIndex} className="flex items-center gap-1 flex-wrap">
+                        {row.map(n => {
+                          const isProprio = rowIndex === 1;
                           return (
                             <button
                               key={n}
@@ -1634,253 +1854,226 @@ export default function ScannerPage() {
                               disabled={boxSaving}
                               title={isProprio ? `${n} — caixa/embalagem própria do seller` : `Caixa ${n}`}
                               className={
-                                'h-6 flex items-center justify-center text-[11px] font-bold rounded border transition '
-                                + (label.length > 2 ? 'px-2 ' : 'w-6 ')
+                                'h-7 flex items-center justify-center text-[13px] font-bold rounded-md border transition whitespace-nowrap '
+                                + (n.length > 2 ? 'px-2.5 ' : 'w-7 ')
                                 + (boxUsed === n
                                     ? (isProprio
                                         ? 'border-ok text-ok bg-ok-soft'
-                                        : 'border-violet-400 text-violet-200 bg-violet-500/20')
+                                        : 'border-violet-400 text-brand bg-violet-500/20')
                                     : (isProprio
                                         ? 'border-ok/40 text-ok/80 hover:border-ok hover:text-ok'
-                                        : 'border-line-soft text-t3 hover:border-violet-400/50 hover:text-violet-300'))
+                                        : 'border-line text-t3 hover:border-violet-400/50 hover:text-brand'))
                               }
                             >
-                              {label}
+                              {n}
                             </button>
                           );
                         })}
-                      </span>
-                    )}
+                      </div>
+                    ))}
                   </div>
-                  {displayOrder.seller && (
-                    <p className="text-sm font-semibold mb-0.5" style={{ color: 'rgb(var(--brand))' }}>{displayOrder.seller}</p>
-                  )}
-                  <h2 className="text-2xl font-black text-t1">{displayOrder.customer_name}</h2>
-                </div>
-                <div className="flex items-center gap-2">
-                  {displayOrder.seller_id && (
-                    <button
-                      onClick={() => window.open(
-                        `${(import.meta as any).env?.VITE_API_URL || 'http://localhost:8000'}/cadastros/sellers/${displayOrder.seller_id}/experience-file`,
-                        '_blank'
-                      )}
-                      className="flex items-center gap-1.5 px-3 py-1.5 text-xs border rounded-lg transition"
-                      style={{ color: 'rgb(var(--brand))', borderColor: 'rgba(123,99,232,0.30)', background: 'rgba(123,99,232,0.10)' }}
-                      title="Ver roteiro de experiência deste seller"
-                    >
-                      ✨ Experiência
-                    </button>
-                  )}
-                  {isAuditView ? (
-                    <button onClick={closeAudit}
-                      className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-t3 border border-line hover:border-line-soft rounded-lg transition">
-                      <X size={12} /> Fechar consulta
-                    </button>
-                  ) : (
-                    <>
-                      {/* Finalizar só existe na ENTRADA: é ele que dispara a
-                          conferência e faz o estoque entrar pela contagem.
-                          Fica sempre habilitado — a carga pode ter vindo
-                          faltando muito e o operador precisa poder encerrar. */}
-                      {isAdmin && isEntradaOrder && activeOrder && (
-                        <button
-                          onClick={() => handleOpenFromNf(activeOrder.id)}
-                          disabled={finalizingEntry}
-                          className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-warn border border-warn/40 hover:border-warn rounded-lg transition disabled:opacity-50"
-                          title="Admin: lança o estoque pela quantidade da NF, ignorando a bipagem"
-                        >
-                          Lançar tudo pela NF (sem bipar)
-                        </button>
-                      )}
-                      {isEntradaOrder && scanPhase === 'product' && (
-                        <button
-                          onClick={handleOpenEntryConference}
-                          disabled={finalizingEntry}
-                          className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-ok border border-ok/40 hover:border-ok bg-ok-soft rounded-lg transition disabled:opacity-50"
-                          title="Conferir o que foi contado e lançar no estoque"
-                        >
-                          <CheckCircle size={12} /> {finalizingEntry ? 'Conferindo...' : 'Finalizar'}
-                        </button>
-                      )}
-                      <button onClick={() => (needsBoxToInterrupt ? flashBoxAlert() : setShowInterruptDialog(true))}
-                        className="flex items-center gap-1.5 px-3 py-1.5 text-xs text-warn border border-warn/25 hover:border-warn/50 rounded-lg transition">
-                        <Pause size={12} /> {isEntradaOrder ? 'Pausar' : 'Interromper'}
-                      </button>
-                    </>
-                  )}
-                </div>
-              </div>
-              {/* Progress */}
-              <div className="flex justify-between text-xs text-t4 mb-1">
-                <span>{displayOrder.items_scanned} bipados</span>
-                <span>{displayOrder.items_total} total</span>
-              </div>
-              <div className="w-full bg-surface-2 rounded-full h-2">
-                {/* Clamp em 100%: na entrada o bipado pode passar do previsto
-                    (excedente) e a barra vazaria do container. Os números reais
-                    continuam visíveis acima ("1200 bipados / 1000 total"). */}
-                <div className={`h-2 rounded-full transition-all ${displayOrder.status === 'completed' ? 'bg-green-500' : 'bg-blue-500'}`}
-                  style={{ width: displayOrder.items_total > 0 ? `${Math.min(100, Math.round(displayOrder.items_scanned / displayOrder.items_total * 100))}%` : '0%' }} />
-              </div>
-            </div>
-          ) : (
-            <div>
-              <h2 className="text-xl font-black text-t3 mb-1">
-                {scanPhase === 'nfe' && activeOrder?.status === 'completed'
-                  ? '✅ Pedido concluído!'
-                  : 'Aguardando pedido...'}
-              </h2>
-              <p className="text-sm text-t4">
-                {scanPhase === 'nfe'
-                  ? 'Escaneie a etiqueta física da NFe para abrir o próximo pedido'
-                  : 'Finalize o pedido atual antes de abrir outro'}
-              </p>
-            </div>
-          )}
-
-          {/* Feedback panel + input de bipagem — ficam também na consulta, para o
-              leitor não ler no vazio. */}
-          <div className={`flex items-center gap-3 p-3 rounded-xl border mt-3 transition-all min-h-[56px] ${feedbackBg[feedback.state]}`}>
-            {feedbackIcon[feedback.state]}
-            <div className="flex-1 min-w-0">
-              {feedback.state !== 'idle' ? (
-                <>
-                  <p className={`font-bold text-sm ${feedbackTextColor[feedback.state]}`}>{feedback.title}</p>
-                  <p className="text-xs text-t3 mt-0.5">{feedback.message}</p>
-                </>
-              ) : (
-                <p className="text-sm text-t5">
-                  {scanPhase === 'nfe' ? 'Aguardando scan da NFe...' : 'Aguardando scan do produto...'}
+                )}
+              </>
+            ) : (
+              <div>
+                <h2 className="text-xl font-black text-t3 mb-1">
+                  {scanPhase === 'nfe' && activeOrder?.status === 'completed'
+                    ? '✅ Pedido concluído!'
+                    : 'Aguardando pedido...'}
+                </h2>
+                <p className="text-sm text-t4">
+                  {scanPhase === 'nfe'
+                    ? 'Escaneie a etiqueta física da NFe para abrir o próximo pedido'
+                    : 'Finalize o pedido atual antes de abrir outro'}
                 </p>
-              )}
-            </div>
-            {feedback.photoUrl && (
-              <img src={photoSrc(feedback.photoUrl)!} alt="Produto"
-                className="w-14 h-14 object-cover rounded-lg border border-line flex-shrink-0" />
+              </div>
             )}
-          </div>
 
-          {/* Barcode input */}
-          <div className="flex gap-2 mt-3">
-            {/* Quantidade — só na ENTRADA. Digita a quantidade da caixa e bipa
-                uma vez, em vez de bipar 1.000 peças iguais uma a uma. */}
-            {showQtyField && (
-              <div className="relative w-32 flex-shrink-0">
-                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[10px] font-bold text-ok/70 pointer-events-none">
-                  QTD
-                </span>
+            {/* Aviso + campo de leitura — ficam também na consulta, para o leitor
+                não ler no vazio. */}
+            <div className="flex items-stretch gap-2 mt-auto">
+              <div
+                className={`flex items-center gap-2 px-2.5 rounded-xl border flex-shrink-0 w-[220px] min-[1150px]:w-[320px] min-[1600px]:w-[430px] h-[60px] overflow-hidden transition-all ${feedbackBg[feedback.state]}`}
+                title={feedback.state !== 'idle' ? `${feedback.title} — ${feedback.message}` : undefined}
+              >
+                {feedbackIcon[feedback.state]}
+                <div className="flex-1 min-w-0">
+                  {feedback.state !== 'idle' ? (
+                    <>
+                      <p className={`font-bold text-xs leading-tight ${feedbackTextColor[feedback.state]}`}>{feedback.title}</p>
+                      <p className={`text-[11px] leading-[13px] line-clamp-3 ${feedback.state === 'error' ? 'text-red-100' : 'text-t2'}`}>{feedback.message}</p>
+                    </>
+                  ) : (
+                    <p className="text-xs text-t4">
+                      {scanPhase === 'nfe' ? 'Aguardando scan da NFe...' : 'Aguardando scan do produto...'}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {/* Quantidade — só na ENTRADA. Digita a quantidade da caixa e bipa
+                  uma vez, em vez de bipar 1.000 peças iguais uma a uma. */}
+              {showQtyField && (
+                <div className="relative w-28 flex-shrink-0 flex">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-[10px] font-bold text-ok/70 pointer-events-none">
+                    QTD
+                  </span>
+                  <input
+                    ref={qtyRef}
+                    type="number"
+                    min={1}
+                    max={MAX_SCAN_QTY}
+                    step={1}
+                    value={qtyInput}
+                    onChange={e => setQtyInput(e.target.value)}
+                    onKeyDown={handleQtyKeyDown}
+                    onFocus={e => e.target.select()}
+                    disabled={scanning}
+                    title="Quantidade deste bipe. Enter volta para o código de barras."
+                    className="w-full bg-emerald-500/10 border border-ok/30 rounded-xl pl-11 pr-2 text-base font-bold text-right text-t1 outline-none focus:ring-2 focus:ring-emerald-500 focus:border-ok transition disabled:opacity-40"
+                    autoComplete="off"
+                  />
+                </div>
+              )}
+              <div className="flex-1 min-w-0 relative flex">
+                {scanPhase === 'nfe'
+                  ? <KeyRound size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-warn/60" />
+                  : <ScanLine size={15} className={`absolute left-3 top-1/2 -translate-y-1/2 ${scanning ? 'text-ok animate-pulse' : 'text-t4'}`} />
+                }
                 <input
-                  ref={qtyRef}
-                  type="number"
-                  min={1}
-                  max={MAX_SCAN_QTY}
-                  step={1}
-                  value={qtyInput}
-                  onChange={e => setQtyInput(e.target.value)}
-                  onKeyDown={handleQtyKeyDown}
-                  onFocus={e => e.target.select()}
+                  ref={inputRef}
+                  type="text"
+                  value={barcodeInput}
+                  onChange={e => setBarcodeInput(e.target.value)}
+                  onKeyDown={handleKeyDown}
+                  onBlur={handleScanInputBlur}
                   disabled={scanning}
-                  title="Quantidade deste bipe. Enter volta para o código de barras."
-                  className="w-full bg-emerald-500/10 border border-ok/30 rounded-xl pl-11 pr-3 py-3 text-base font-bold text-right text-t1 outline-none focus:ring-2 focus:ring-emerald-500 focus:border-ok transition disabled:opacity-40"
+                  placeholder={
+                    scanPhase === 'nfe'
+                      ? 'Escaneie a chave da NFe (etiqueta física)...'
+                      : activeOrder?.status === 'completed'
+                      ? 'Pedido concluído — escaneie a próxima NFe'
+                      : 'Escaneie o código de barras do produto...'
+                  }
+                  className="w-full bg-surface-2 border border-line rounded-xl pl-9 pr-3 py-2.5 text-base text-t1 placeholder-t5 outline-none focus:ring-2 focus:ring-violet-500 focus:border-violet-500 transition disabled:opacity-40"
                   autoComplete="off"
+                  autoFocus
                 />
               </div>
-            )}
-            <div className="flex-1 relative">
-              {scanPhase === 'nfe'
-                ? <KeyRound size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-warn/60" />
-                : <ScanLine size={15} className={`absolute left-3 top-1/2 -translate-y-1/2 ${scanning ? 'text-ok animate-pulse' : 'text-t4'}`} />
-              }
-              <input
-                ref={inputRef}
-                type="text"
-                value={barcodeInput}
-                onChange={e => setBarcodeInput(e.target.value)}
-                onKeyDown={handleKeyDown}
-                onBlur={handleScanInputBlur}
-                disabled={scanning}
-                placeholder={
-                  scanPhase === 'nfe'
-                    ? 'Escaneie a chave da NFe (etiqueta física)...'
-                    : activeOrder?.status === 'completed'
-                    ? 'Pedido concluído — escaneie a próxima NFe'
-                    : 'Escaneie o código de barras do produto...'
-                }
-                className="w-full bg-surface-2 border border-line rounded-xl pl-9 pr-4 py-3 text-base text-t1 placeholder-t5 outline-none focus:ring-2 focus:ring-violet-500 focus:border-violet-500 transition disabled:opacity-40"
-                autoComplete="off"
-                autoFocus
-              />
+              <button
+                onClick={() => handleScan(barcodeInput)}
+                disabled={scanning || !barcodeInput.trim()}
+                className="px-5 flex-shrink-0 bg-violet-600 hover:bg-violet-500 disabled:opacity-40 disabled:cursor-not-allowed text-white text-sm font-bold rounded-xl transition flex items-center gap-2"
+              >
+                {scanning
+                  ? <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                  : <ScanLine size={16} />}
+                {scanPhase === 'nfe' ? 'Abrir' : 'Bipar'}
+              </button>
             </div>
-            <button
-              onClick={() => handleScan(barcodeInput)}
-              disabled={scanning || !barcodeInput.trim()}
-              className="px-5 py-3 bg-violet-600 hover:bg-violet-500 disabled:opacity-40 disabled:cursor-not-allowed text-sm font-bold rounded-xl transition flex items-center gap-2"
-            >
-              {scanning
-                ? <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                : <ScanLine size={16} />}
-              {scanPhase === 'nfe' ? 'Abrir' : 'Bipar'}
-            </button>
           </div>
+
+          {/* ── Log: termina na altura do botão Bipar ──────── */}
+          <aside className="relative flex-shrink-0 w-[270px] min-[1150px]:w-[300px] min-[1600px]:w-[430px] bg-surface border-l border-line-soft">
+            {/* absolute: o log nunca estica o cabeçalho, só rola por dentro */}
+            <div className="absolute inset-0 flex flex-col">
+              <div className="flex items-center gap-1.5 px-2.5 py-1.5 flex-shrink-0">
+                <ClipboardList size={12} className="text-t4" />
+                <p className="text-[10px] font-semibold text-t4 uppercase tracking-widest">Log da sessão</p>
+              </div>
+              <div className="flex-1 overflow-y-auto px-1.5 pb-1">
+                {(scanLogs as ScanLog[]).length === 0 ? (
+                  <p className="text-[10px] text-t5 text-center mt-6 px-2">Nenhuma bipagem ainda nesta sessão.</p>
+                ) : (
+                  <table className="w-full table-fixed border-collapse text-[10px]">
+                    <colgroup>
+                      <col className="w-[58px]" />
+                      <col />
+                      <col className="w-[72px]" />
+                      <col className="w-[58px]" />
+                    </colgroup>
+                    <thead>
+                      <tr className="text-left text-[9px] uppercase text-t4">
+                        {['Hora', 'SKU', 'NF', 'Quem'].map(h => (
+                          <th key={h} className="sticky top-0 bg-surface font-semibold text-left px-1 pb-0.5">{h}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(scanLogs as ScanLog[]).map(log => (
+                        <Fragment key={log.id}>
+                          <tr className={`border-t border-line-soft ${log.is_error ? 'bg-bad-soft' : ''}`}>
+                            <td className="px-1 py-[3px] text-t3 whitespace-nowrap">{log.timestamp}</td>
+                            <td className={`px-1 py-[3px] font-mono font-bold truncate ${log.is_error ? 'text-bad' : 'text-ok'}`} title={log.sku}>
+                              {log.is_error ? '✗' : '✓'} {log.sku}
+                            </td>
+                            <td className="px-1 py-[3px] text-t3 truncate" title={log.order_nf}>{log.order_nf}</td>
+                            <td className="px-1 py-[3px] text-t3 truncate" title={log.operator_name}>
+                              {(log.operator_name || '').split(' ')[0]}
+                            </td>
+                          </tr>
+                          {log.is_error && log.error_message && (
+                            <tr className="bg-bad-soft">
+                              <td />
+                              <td colSpan={3} className="px-1 pb-[3px] text-bad leading-tight break-words">{log.error_message}</td>
+                            </tr>
+                          )}
+                        </Fragment>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            </div>
+          </aside>
         </div>
 
-        {/* Scrollable items area */}
-        <div className="flex-1 overflow-y-auto p-5">
-          {displayOrder ? (
-            <>
-              {/* B: ordena — pendentes primeiro (in-progress antes de untouched), concluídos no fim */}
-              {(() => {
-                const sorted = [...displayOrder.items].sort((a, b) => {
-                  const aDone = a.scanned >= a.quantity;
-                  const bDone = b.scanned >= b.quantity;
-                  if (aDone !== bDone) return aDone ? 1 : -1;
-                  // ambos pendentes: in-progress (scanned > 0) antes de não iniciados
-                  if ((a.scanned > 0) !== (b.scanned > 0)) return a.scanned > 0 ? -1 : 1;
-                  return 0;
-                });
-                // índice do primeiro item ainda não concluído
-                const firstPendingIdx = sorted.findIndex(it => it.scanned < it.quantity);
-                const piecesRemaining = sorted.reduce((sum, it) => sum + Math.max(0, it.quantity - it.scanned), 0);
+        {/* ── Produtos ─────────────────────────────────────── */}
+        <div ref={itemsRef} className="flex-1 overflow-y-auto p-3">
+          {displayOrder ? (() => {
+            const entrada = displayOrder.file_type === 'entrada';
+            // Vira quadrinho o que falta bipar e, na entrada, o que chegou a mais.
+            const asCard = (it: SessionOrderItem) =>
+              it.scanned < it.quantity || (entrada && it.scanned > it.quantity);
+            // Ordem: sobra no topo, depois o que já foi começado, depois o resto.
+            const rank = (it: SessionOrderItem) =>
+              it.scanned > it.quantity ? 0 : it.scanned > 0 ? 1 : 2;
+            const cards = displayOrder.items.filter(asCard).sort((a, b) => rank(a) - rank(b));
+            const lines = displayOrder.items.filter(it => !asCard(it));
+            const firstPending = cards.find(it => it.scanned < it.quantity);
+            // Consulta é só visualização: sem o menu que cadastra/edita produto.
+            const rightClick = (item: SessionOrderItem) =>
+              isAuditView ? undefined : (e: React.MouseEvent) => handleItemRightClick(e, item);
 
-                return (
-                  <>
-                    <h3 className="text-[11px] font-semibold text-t4 uppercase tracking-widest mb-3">
-                      {piecesRemaining > 0
-                        ? <span className="text-violet-400">{piecesRemaining} peça{piecesRemaining > 1 ? 's' : ''} restante{piecesRemaining > 1 ? 's' : ''}</span>
-                        : <span>Concluído</span>}
-                    </h3>
-                    {/* Grid 4 colunas:
-                        • em curso (isFirst): col-span-2 (50%) — destaque violeta, posição 1
-                        • não finalizado:     col-span-2 (50%)
-                        • finalizado:         col-span-1 (25%) — compacto, ao final */}
-                    <div className="grid grid-cols-4 gap-3">
-                      {sorted.map((item, idx) => {
-                        const isDone = item.scanned >= item.quantity;
-                        const isFirst = idx === firstPendingIdx && !isDone;
-                        // done → 25% (col-span-1), demais → 50% (col-span-2)
-                        const colSpan = isDone ? 'col-span-1' : 'col-span-2';
-                        return (
-                          <div key={item.sku} className={colSpan}>
-                            <ItemCard
-                              item={item}
-                              isLast={item.sku === lastScannedSku}
-                              isFlashing={item.sku === flashedSku}
-                              isFirst={isFirst}
-                              isSmall={isDone}
-                              expiry={expiryAllocs?.[item.sku]}
-                              // Consulta é só visualização: sem o menu que cadastra/edita produto.
-                              onRightClick={isAuditView ? undefined : (e) => handleItemRightClick(e, item)}
-                              onImageClick={(url) => setLightboxUrl(url)}
-                            />
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </>
-                );
-              })()}
-            </>
-          ) : (
+            return (
+              <>
+                <div className="grid grid-cols-2 min-[1150px]:grid-cols-3 min-[1600px]:grid-cols-4 gap-1.5">
+                  {cards.map(item => (
+                    <ItemCard
+                      key={item.sku}
+                      item={item}
+                      isFlashing={item.sku === flashedSku}
+                      isFirst={item === firstPending}
+                      expiry={expiryAllocs?.[item.sku]}
+                      onRightClick={rightClick(item)}
+                    />
+                  ))}
+                </div>
+                {lines.length > 0 && (
+                  <div className="flex flex-col gap-1 mt-1.5">
+                    {lines.map(item => (
+                      <DoneLine
+                        key={item.sku}
+                        item={item}
+                        isFlashing={item.sku === flashedSku}
+                        onRightClick={rightClick(item)}
+                      />
+                    ))}
+                  </div>
+                )}
+              </>
+            );
+          })() : (
             <div className="flex items-center justify-center h-full">
               <div className="text-center">
                 <KeyRound size={48} className="text-t5 mx-auto mb-3" />
@@ -1891,41 +2084,6 @@ export default function ScannerPage() {
           )}
         </div>
       </main>
-
-      {/* ── RIGHT: log ──────────────────────────────────── */}
-      <aside className="w-56 bg-surface border-l border-line-soft flex flex-col flex-shrink-0">
-        <div className="p-4 border-b border-line-soft flex items-center gap-2">
-          <ClipboardList size={14} className="text-t4" />
-          <p className="text-xs font-semibold text-t4 uppercase tracking-widest">Log</p>
-        </div>
-        <div className="flex-1 overflow-y-auto p-2">
-          {(scanLogs as ScanLog[]).length === 0 ? (
-            <p className="text-[10px] text-t5 text-center mt-6 px-2">Nenhuma bipagem ainda nesta sessão.</p>
-          ) : (
-            (scanLogs as ScanLog[]).map(log => (
-              <div key={log.id}
-                className={`mb-1.5 p-2 rounded-lg border text-[10px] ${log.is_error ? 'bg-bad-soft border-bad/20' : 'bg-ok-soft border-ok/15'}`}>
-                <div className="flex items-center justify-between mb-0.5">
-                  <span className={`font-mono font-bold ${log.is_error ? 'text-bad' : 'text-ok'}`}>
-                    {log.is_error ? '✗' : '✓'} {log.sku}
-                  </span>
-                  <span className="text-t4">{log.timestamp}</span>
-                </div>
-                <p className="text-t4 truncate">NF {log.order_nf}</p>
-                {log.is_error && log.error_message && (
-                  <p className="text-bad/60 truncate text-[9px] mt-0.5">{log.error_message}</p>
-                )}
-                <p className="text-t5">{log.operator_name}</p>
-              </div>
-            ))
-          )}
-        </div>
-        {/* Operator info */}
-        <div className="p-3 border-t border-line-soft flex-shrink-0">
-          <p className="text-[10px] text-t4 font-medium truncate">{user?.name}</p>
-          <p className="text-[10px] text-t5 capitalize">{user?.role}</p>
-        </div>
-      </aside>
 
       {/* ── Interrupt dialog ─────────────────────────────── */}
       {/* SAÍDA (16/10/2026): motivo da lista; ENTRADA: Pausar com texto livre opcional */}
@@ -2392,30 +2550,6 @@ export default function ScannerPage() {
                 {savingProduct ? 'Salvando...' : 'Salvar'}
               </button>
             </div>
-          </div>
-        </div>
-      )}
-
-      {/* ── C: Lightbox de imagem ────────────────────────── */}
-      {lightboxUrl && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-6"
-          style={{ background: 'rgba(0,0,0,0.92)' }}
-          onClick={() => setLightboxUrl(null)}
-        >
-          <div className="relative max-w-3xl max-h-[90vh] flex items-center justify-center"
-               onClick={e => e.stopPropagation()}>
-            <img
-              src={lightboxUrl}
-              alt="Produto ampliado"
-              className="max-w-full max-h-[85vh] object-contain rounded-2xl shadow-2xl bg-surface-2 border border-line-soft"
-            />
-            <button
-              onClick={() => setLightboxUrl(null)}
-              className="absolute -top-3 -right-3 w-9 h-9 bg-surface-2 border border-line-strong rounded-full flex items-center justify-center text-t2 hover:text-t1 hover:bg-line-strong transition shadow-xl"
-            >
-              <X size={16} />
-            </button>
           </div>
         </div>
       )}

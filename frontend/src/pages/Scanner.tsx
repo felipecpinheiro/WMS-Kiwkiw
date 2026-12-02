@@ -225,6 +225,8 @@ export default function ScannerPage() {
   const userStr = localStorage.getItem('wms_user');
   const user = userStr ? JSON.parse(userStr) : { id: 1, name: 'Operador' };
   const isAdmin = user?.role === 'admin';
+  // Abrir NF pelo clique (etiqueta que não lê): só admin e gerente. Operador não.
+  const canOpenByClick = user?.role === 'admin' || user?.role === 'manager';
 
   // ── 1b: Restaura NF ativa do sessionStorage ao dar refresh ──
   const storedOrderId = sessionStorage.getItem(`scanner_${sessionId}_activeOrder`);
@@ -1619,10 +1621,11 @@ export default function ScannerPage() {
                 // NF concluída/interrompida não reabre: o clique é a consulta.
                 onClick={() => {
                   if (isActive) setNfSearch('');
-                  if (isAuditable) handleListConsult(order); else handleListOpen(order);
+                  if (isAuditable) handleListConsult(order);
+                  else if (canOpenByClick) handleListOpen(order);
                 }}
-                title={isAuditable ? 'Clique para consultar' : 'Clique para abrir esta NF'}
-                className={`group px-2.5 py-1 rounded-lg mb-[3px] border transition cursor-pointer hover:border-violet-500/40 ${isActive ? 'bg-violet-600/20 border-ok/40' : 'border-transparent bg-surface-2/60'}`}>
+                title={isAuditable ? 'Clique para consultar' : canOpenByClick ? 'Clique para abrir esta NF' : undefined}
+                className={`group px-2.5 py-1 rounded-lg mb-[3px] border transition ${(isAuditable || canOpenByClick) ? 'cursor-pointer hover:border-violet-500/40' : ''} ${isActive ? 'bg-violet-600/20 border-ok/40' : 'border-transparent bg-surface-2/60'}`}>
                 <div className="flex items-center gap-1.5">
                   <div className={`w-2 h-2 rounded-full flex-shrink-0 ${dotColor}`} />
                   <p className="text-[17px] leading-tight font-mono font-bold text-t1 truncate flex-1">{numberLabel}</p>

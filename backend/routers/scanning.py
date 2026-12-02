@@ -521,6 +521,14 @@ def open_order_by_nfe(
         raise HTTPException(status_code=400, detail="Chave NFe é obrigatória")
 
     if opened_by_click:
+        # Só admin e gerente abrem NF pelo clique (operador não). Validado aqui:
+        # a tela não é a única guarda.
+        role = current_user.role.value if hasattr(current_user.role, "value") else current_user.role
+        if str(role).lower() not in ("admin", "manager"):
+            raise HTTPException(
+                status_code=403,
+                detail="Abrir NF pelo clique é função do gerente ou do admin.",
+            )
         # Por id: o mesmo número de NF pode existir em dois sellers do mesmo upload.
         order = db.query(models.Order).filter(
             models.Order.session_id == session_id,

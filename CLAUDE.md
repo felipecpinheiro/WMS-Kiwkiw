@@ -24,6 +24,23 @@ Este projeto está em fase de testes ativos com pessoas reais. Qualquer mudança
 
 ---
 
+## Mudanças Recentes — 02/12/2026 — Abrir NF pelo clique só para admin e gerente
+
+**Sem commit e sem push** (aguarda o dono). Só `Scanner.tsx` e `routers/scanning.py`. Sem tabela, coluna ou migração.
+
+| Ponto | Regra |
+|---|---|
+| Quem abre | **Admin e gerente.** Operador: clicar numa NF **em aberto** não faz nada (sem aviso, sem cursor de clique) |
+| Servidor | `open-by-nfe` com `order_id` e usuário operador → **403** ("Abrir NF pelo clique é função do gerente ou do admin."). Vale para saída e entrada |
+| Consulta | NF concluída/interrompida segue abrindo a consulta somente leitura **para todos os cargos** (não passa por `open-by-nfe`) |
+| Não mudou | Leitura da chave, **número digitado no campo do leitor** (decisão do dono: opção C, não bloquear) e pesquisa de notas |
+
+| Situação | Armadilha | Como evitar |
+|---|---|---|
+| Operador digitando o número da NF | Continua abrindo a NF sem ler a etiqueta: o servidor não distingue digitar de ler | Se o dono quiser fechar, exigir só `danfe_key` para operador — antes medir quantas NFs ativas estão sem chave ou com chave sem precisão (Bling) |
+
+---
+
 ## Mudanças Recentes — 01/12/2026 (3ª leva) — "SKUs não bipados" no Portal + conclusão de NF com SKU sem leitura
 
 **Sem commit e sem push** (aguarda o dono). Tabela nova `unscanned_sku_events` (nasce pelo `create_all`),

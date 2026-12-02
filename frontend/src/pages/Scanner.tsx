@@ -292,7 +292,16 @@ export default function ScannerPage() {
   // Lock por seller: outro operador já bipando NF do mesmo seller — confirmação
   // ── Caixa sugerida ────────────────────────────────────────
   const [boxSuggested, setBoxSuggested]   = useState<string | null>(null);
-  const [boxUsed, setBoxUsed]             = useState<string | null>(null);
+  // Várias caixas por NF (02/12/2026): a lista é a verdade; `boxUsed` é a 1ª
+  // (é o que as travas de concluir/interromper já olham).
+  const [boxList, setBoxList]             = useState<string[]>([]);
+  const boxUsed: string | null = boxList[0] ?? null;
+  // "3 ×2 + Própria M" — mesma caixa repetida vira ×N
+  const boxSummary = (() => {
+    const counts = new Map<string, number>();
+    boxList.forEach(b => counts.set(b, (counts.get(b) ?? 0) + 1));
+    return Array.from(counts.entries()).map(([b, n]) => (n > 1 ? `${b} ×${n}` : b)).join(' + ');
+  })();
   const [boxSaving, setBoxSaving]         = useState(false);
   // Pisca o selo da caixa em vermelho por alguns segundos quando se tenta
   // interromper sem caixa salva (15/10/2026).
@@ -415,11 +424,11 @@ export default function ScannerPage() {
   const defaultBoxTried = useRef<Set<number>>(new Set());
   const activeOrderLoaded = localOrders.some(o => o.id === activeOrderId);
   useEffect(() => {
-    if (!activeOrderId) { setBoxSuggested(null); setBoxUsed(null); return; }
+    if (!activeOrderId) { setBoxSuggested(null); setBoxList([]); return; }
     const orderId = activeOrderId;
     scanningApi.suggestedBox(orderId).then(async r => {
       setBoxSuggested(r.data.suggested);
-      setBoxUsed(r.data.box_used);
+      setBoxList(r.data.boxes ?? (r.data.box_used ? [r.data.box_used] : []));
       const ord = localOrders.find(o => o.id === orderId);
       if (
         !r.data.box_used && r.data.seller_default && ord
@@ -434,6 +443,7 @@ export default function ScannerPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeOrderId, activeOrderLoaded]);
 
+  // Caixa padrão do seller: grava UMA caixa (substitui). Os botões usam handleBoxAdd.
   const handleBoxSave = async (val: string, forOrderId?: number) => {
     const orderId = forOrderId ?? activeOrderId;
     if (!orderId) return;
@@ -441,24 +451,64 @@ export default function ScannerPage() {
     try {
       const v = val.trim() || null;
       const res = await scanningApi.saveOrderBox(orderId, v);
-      setBoxUsed(v);
-      if (res.data.order_completed) {
-        // Caixa era a última pendência (todos os itens já bipados) — conclui
-        // igual ao fim de bipagem normal. Mudar o status aqui já recalcula
-        // scanPhase para 'nfe' sozinho, liberando a próxima NF.
-        setLocalOrders(prev => prev.map(o => (o.id === orderId ? { ...o, status: 'completed' } : o)));
-        setFeedback({ state: 'success', title: '🎉 Pedido concluído!', message: 'NF finalizada. Escaneie a próxima NFe.' });
-        setTimeout(() => setFeedback({ state: 'idle', title: '', message: '' }), 3000);
-        // Devolve o foco pro leitor — sem isso o operador precisa clicar
-        // manualmente pra abrir a próxima NF (mesmo padrão do else abaixo).
-        setTimeout(() => inputRef.current?.focus(), 50);
-      } else {
-        // Ainda falta bipar item — devolve o foco pro código de barras, mesmo
-        // padrão já usado no campo de quantidade (handleQtyKeyDown).
-        inputRef.current?.focus();
-      }
+      setBoxList(v ? [v] : []);
+      afterBoxChange(res.data.order_completed, orderId);
     } catch { /* silent */ }
     finally { setBoxSaving(false); }
+  };
+
+  // Clique num botão de caixa ACRESCENTA uma caixa (a mesma pode repetir).
+  const handleBoxAdd = async (box: string) => {
+    if (!activeOrderId) return;
+    const orderId = activeOrderId;
+    setBoxSaving(true);
+    try {
+      const res = await scanningApi.addOrderBox(orderId, box);
+      setBoxList(res.data.boxes);
+      afterBoxChange(res.data.order_completed, orderId);
+    } catch (e: any) {
+      toast.error(e?.response?.data?.detail || 'Não foi possível adicionar a caixa');
+    } finally { setBoxSaving(false); }
+  };
+
+  const handleBoxRemove = async (index: number) => {
+    if (!activeOrderId) return;
+    setBoxSaving(true);
+    try {
+      const res = await scanningApi.removeOrderBox(activeOrderId, index, boxList[index]);
+      setBoxList(res.data.boxes);
+    } catch (e: any) {
+      toast.error(e?.response?.data?.detail || 'Não foi possível remover a caixa');
+    } finally { setBoxSaving(false); inputRef.current?.focus(); }
+  };
+
+  const handleBoxClear = async () => {
+    if (!activeOrderId) return;
+    setBoxSaving(true);
+    try {
+      const res = await scanningApi.clearOrderBoxes(activeOrderId);
+      setBoxList(res.data.boxes);
+    } catch (e: any) {
+      toast.error(e?.response?.data?.detail || 'Não foi possível limpar as caixas');
+    } finally { setBoxSaving(false); inputRef.current?.focus(); }
+  };
+
+  const afterBoxChange = (orderCompleted: boolean, orderId: number) => {
+    if (orderCompleted) {
+      // Caixa era a última pendência (todos os itens já bipados) — conclui
+      // igual ao fim de bipagem normal. Mudar o status aqui já recalcula
+      // scanPhase para 'nfe' sozinho, liberando a próxima NF.
+      setLocalOrders(prev => prev.map(o => (o.id === orderId ? { ...o, status: 'completed' } : o)));
+      setFeedback({ state: 'success', title: '🎉 Pedido concluído!', message: 'NF finalizada. Escaneie a próxima NFe.' });
+      setTimeout(() => setFeedback({ state: 'idle', title: '', message: '' }), 3000);
+      // Devolve o foco pro leitor — sem isso o operador precisa clicar
+      // manualmente pra abrir a próxima NF (mesmo padrão do else abaixo).
+      setTimeout(() => inputRef.current?.focus(), 50);
+    } else {
+      // Ainda falta bipar item — devolve o foco pro código de barras, mesmo
+      // padrão já usado no campo de quantidade (handleQtyKeyDown).
+      inputRef.current?.focus();
+    }
   };
 
   // Fecha context menu ao clicar fora
@@ -1806,7 +1856,7 @@ export default function ScannerPage() {
                         ? 'Caixa obrigatória — todos os itens já foram bipados, falta escolher a caixa para concluir a NF'
                         : 'Caixa sugerida pelo algoritmo — clique num botão para ajustar'}
                     >
-                      📦 {boxUsed || boxSuggested || 'N.A'}
+                      📦 {boxSummary || boxSuggested || 'N.A'}
                     </span>
                   )}
                 </div>
@@ -1854,13 +1904,13 @@ export default function ScannerPage() {
                           return (
                             <button
                               key={n}
-                              onClick={() => handleBoxSave(n)}
+                              onClick={() => handleBoxAdd(n)}
                               disabled={boxSaving}
-                              title={isProprio ? `${n} — caixa/embalagem própria do seller` : `Caixa ${n}`}
+                              title={(isProprio ? `${n} — caixa/embalagem própria do seller` : `Caixa ${n}`) + ' — clique para adicionar (pode repetir)'}
                               className={
                                 'h-7 flex items-center justify-center text-[13px] font-bold rounded-md border transition whitespace-nowrap '
                                 + (n.length > 2 ? 'px-2.5 ' : 'w-7 ')
-                                + (boxUsed === n
+                                + (boxList.includes(n)
                                     ? (isProprio
                                         ? 'border-ok text-ok bg-ok-soft'
                                         : 'border-violet-400 text-brand bg-violet-500/20')
@@ -1875,6 +1925,32 @@ export default function ScannerPage() {
                         })}
                       </div>
                     ))}
+                    {/* Caixas escolhidas: ✕ remove só aquela; "Limpar" zera (02/12/2026) */}
+                    {boxList.length > 0 && (
+                      <div className="flex items-center gap-1 flex-wrap">
+                        {boxList.map((b, i) => (
+                          <span
+                            key={`${b}-${i}`}
+                            className={'inline-flex items-center gap-1 pl-2 pr-1 h-6 rounded-md text-[12px] font-bold '
+                              + ((PROPRIO_BOXES as readonly string[]).includes(b) ? 'bg-ok-soft text-ok' : 'bg-brand-soft text-brand')}
+                          >
+                            {(PROPRIO_BOXES as readonly string[]).includes(b) ? b : `Caixa ${b}`}
+                            <button
+                              onClick={() => handleBoxRemove(i)}
+                              disabled={boxSaving}
+                              aria-label={`Remover caixa ${b}`}
+                              title="Remover esta caixa"
+                              className="px-1 leading-none opacity-70 hover:opacity-100"
+                            >✕</button>
+                          </span>
+                        ))}
+                        <button
+                          onClick={handleBoxClear}
+                          disabled={boxSaving}
+                          className="h-6 px-2 text-[11px] font-semibold text-t3 hover:text-bad rounded-md border border-line"
+                        >Limpar caixas</button>
+                      </div>
+                    )}
                   </div>
                 )}
               </>

@@ -31,7 +31,10 @@ from ..services.stock_manager import (
     is_entrada_order,
 )
 from .. import models, schemas
-from ..services import inbound_flow
+from ..services import inbound_flow, order_boxes
+
+# Teto de caixas por NF (02/12/2026) — trava de segurança contra clique repetido.
+MAX_BOXES_PER_ORDER = 10
 
 router = APIRouter(prefix="/scanning", tags=["Bipagem"])
 
@@ -3901,7 +3904,8 @@ def get_suggested_box(
         "order_id":  order_id,
         "seller_default": seller.default_box if seller else None,  # caixa padrão do seller
         "suggested": suggested,            # None → N.A
-        "box_used":  order.box_used,       # operador pode ter ajustado
+        "box_used":  order.box_used,       # 1ª caixa (compatível com tela antiga)
+        "boxes":     order_boxes.box_keys(order),  # todas, em ordem (02/12/2026)
         "effective": order.box_used or suggested,  # valor a usar
     }
 
@@ -3921,8 +3925,11 @@ def save_order_box(
     if not order:
         raise HTTPException(404, "Pedido não encontrado")
 
+    _assert_can_edit_boxes(order, current_user)
+
     box = (body.get("box_used") or "").strip() or None
-    order.box_used = box
+    # Caminho antigo: troca tudo por UMA caixa (Faturamento e tela antiga usam).
+    order_boxes.replace_with_single(order, box, current_user.id)
 
     db.add(models.AuditLog(
         entity_type="Order", entity_id=order_id, action="UPDATE_BOX",
@@ -3930,19 +3937,123 @@ def save_order_box(
         detail=f"Caixa definida: {box or 'removida'}",
     ))
 
-    # Caixa obrigatória na SAÍDA (17/08/2026): se o pedido já estava com todos
-    # os itens bipados e só esperava a caixa para concluir, cadastrá-la agora
-    # conclui o pedido na hora — mesma lógica de process_scan, via
-    # _finalize_order. Não se aplica a pedido já concluído/cancelado nem
-    # quando a caixa está sendo apagada (box=None).
-    order_status = order.status.value if hasattr(order.status, 'value') else order.status
-    order_completed = False
-    if box and order_status not in ("completed", "cancelled") and _count_remaining(order, db) == 0:
-        _finalize_order(order, order.session_id, db)
-        order_completed = True
+    order_completed = _conclude_if_boxed(order, db) if box else False
 
     db.commit()
-    return {"order_id": order_id, "box_used": order.box_used, "order_completed": order_completed}
+    return {"order_id": order_id, "box_used": order.box_used, "order_completed": order_completed,
+            "boxes": order_boxes.box_keys(order)}
+
+
+# ─── Várias caixas por NF (02/12/2026) ───────────────────────────────────────
+
+def _assert_can_edit_boxes(order, user) -> None:
+    """NF concluída/interrompida: só gerente e admin mexem nas caixas."""
+    st = order.status.value if hasattr(order.status, "value") else order.status
+    role = user.role.value if hasattr(user.role, "value") else user.role
+    if st in ("completed", "interrupted") and role not in ("admin", "manager"):
+        raise HTTPException(403, "NF concluída: só gerente ou admin altera as caixas.")
+    if st == "cancelled":
+        raise HTTPException(400, "NF cancelada não aceita alteração de caixa.")
+
+
+def _conclude_if_boxed(order, db) -> bool:
+    """Caixa obrigatória na SAÍDA (17/08/2026): se todos os itens já estavam
+    bipados e só faltava a caixa, ter caixa agora conclui o pedido (mesma lógica
+    do process_scan, via _finalize_order)."""
+    st = order.status.value if hasattr(order.status, "value") else order.status
+    if st in ("completed", "cancelled") or not order.box_used:
+        return False
+    if _count_remaining(order, db) == 0:
+        _finalize_order(order, order.session_id, db)
+        return True
+    return False
+
+
+def _boxes_response(order, completed: bool = False) -> dict:
+    return {"order_id": order.id, "box_used": order.box_used,
+            "boxes": order_boxes.box_keys(order), "order_completed": completed}
+
+
+@router.post("/orders/{order_id}/boxes")
+def add_order_box(
+    order_id: int,
+    body: dict,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Acrescenta UMA caixa à NF (a mesma pode repetir). Body: { "box": "3" }"""
+    order = db.query(models.Order).filter(models.Order.id == order_id).first()
+    if not order:
+        raise HTTPException(404, "Pedido não encontrado")
+    _assert_can_edit_boxes(order, current_user)
+
+    box = (body.get("box") or "").strip()
+    if not box:
+        raise HTTPException(400, "Informe a caixa.")
+    if len(box) > 50:
+        raise HTTPException(400, "Nome de caixa muito longo.")
+    if len(order_boxes.box_keys(order)) >= MAX_BOXES_PER_ORDER:
+        raise HTTPException(400, f"Limite de {MAX_BOXES_PER_ORDER} caixas por NF.")
+
+    order_boxes.add_box(order, box, current_user.id)
+    db.add(models.AuditLog(
+        entity_type="Order", entity_id=order_id, action="ADD_BOX", user_id=current_user.id,
+        detail=f"Caixa adicionada: {box} (agora: {', '.join(order_boxes.box_keys(order))})",
+    ))
+    completed = _conclude_if_boxed(order, db)
+    db.commit()
+    return _boxes_response(order, completed)
+
+
+@router.delete("/orders/{order_id}/boxes/{index}")
+def remove_order_box(
+    order_id: int,
+    index: int,
+    box: Optional[str] = Query(None, description="Chave esperada na posição (evita remover a errada em duas telas)"),
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Remove a caixa na posição `index` (0-based)."""
+    order = db.query(models.Order).filter(models.Order.id == order_id).first()
+    if not order:
+        raise HTTPException(404, "Pedido não encontrado")
+    _assert_can_edit_boxes(order, current_user)
+
+    keys = order_boxes.box_keys(order)
+    if index < 0 or index >= len(keys):
+        raise HTTPException(404, "Caixa não encontrada. Atualize a tela (F5).")
+    if box is not None and keys[index] != box:
+        raise HTTPException(409, "As caixas mudaram. Atualize a tela (F5).")
+
+    removed = order_boxes.remove_box_at(order, index, current_user.id)
+    db.add(models.AuditLog(
+        entity_type="Order", entity_id=order_id, action="REMOVE_BOX", user_id=current_user.id,
+        detail=f"Caixa removida: {removed} (agora: {', '.join(order_boxes.box_keys(order)) or 'nenhuma'})",
+    ))
+    db.commit()
+    return _boxes_response(order)
+
+
+@router.delete("/orders/{order_id}/boxes")
+def clear_order_boxes(
+    order_id: int,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Limpa todas as caixas da NF."""
+    order = db.query(models.Order).filter(models.Order.id == order_id).first()
+    if not order:
+        raise HTTPException(404, "Pedido não encontrado")
+    _assert_can_edit_boxes(order, current_user)
+
+    before = ", ".join(order_boxes.box_keys(order)) or "nenhuma"
+    order_boxes.clear_boxes(order)
+    db.add(models.AuditLog(
+        entity_type="Order", entity_id=order_id, action="CLEAR_BOXES", user_id=current_user.id,
+        detail=f"Caixas limpas (eram: {before})",
+    ))
+    db.commit()
+    return _boxes_response(order)
 
 
 # ─── Controle de Vencimentos — Fase 3 (03/11/2026) ──────────────────────────

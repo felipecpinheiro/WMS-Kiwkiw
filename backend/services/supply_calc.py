@@ -64,10 +64,26 @@ def _direct_consumo_rows(db: Session, seller_id: int, rule: models.ClientSupplyR
         # normaliza_box não é aplicado aqui de propósito: desde que a caixa só
         # é escolhida pelos botões/dropdown canônicos, box_used já grava a
         # chave exata.
-        rows = base.filter(models.Order.box_used == rule.box_key).with_entities(*cols).all()
+        # 02/12/2026: consome por CAIXA registrada (2× Própria M = 2 × quantidade).
+        # NF antiga/com 1 caixa e sem linhas em order_boxes vale por box_used.
+        has_rows = db.query(models.OrderBox.id).filter(
+            models.OrderBox.order_id == models.Order.id).exists()
+        legacy = (base.filter(models.Order.box_used == rule.box_key, ~has_rows)
+                  .with_entities(*cols).all())
+        multi = (base.join(models.OrderBox, models.OrderBox.order_id == models.Order.id)
+                 .filter(models.OrderBox.box_key == rule.box_key)
+                 .with_entities(*cols).all())
+        per_order: dict = {}
+        for r in legacy:
+            per_order[r[0]] = [r, 1]
+        for r in multi:
+            if r[0] in per_order:
+                per_order[r[0]][1] += 1
+            else:
+                per_order[r[0]] = [r, 1]
         qty = int(rule.quantity or 0)
         return [{"order_id": r[0], "nf_number": r[1], "order_date": r[2], "imported_at": r[3],
-                  "quantity": qty, "rule_desc": desc} for r in rows]
+                  "quantity": qty * n, "rule_desc": desc} for r, n in per_order.values()]
 
     if not rule.sku:
         return []

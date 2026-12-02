@@ -885,7 +885,7 @@ function NfList({ kind, lines, soma, expanded, setExpanded, locked, saving, onMo
               </div>
               <div className="flex items-center gap-2 flex-wrap">
                 {b2c && (
-                  !locked && oid != null ? (
+                  !locked && oid != null && (l.boxes?.length ?? 0) <= 1 ? (
                     <select
                       value={effBox}
                       disabled={saving}
@@ -897,7 +897,7 @@ function NfList({ kind, lines, soma, expanded, setExpanded, locked, saving, onMo
                       {effBox && !(CANONICAL_BOXES as readonly string[]).includes(effBox) && <option value={effBox}>{effBox} (antigo)</option>}
                       {CANONICAL_BOXES.map(k => <option key={k} value={k}>{k}</option>)}
                     </select>
-                  ) : <span className="text-xs text-t3">Caixa {l.box || '—'}</span>
+                  ) : <span className="text-xs text-t3" title={(l.boxes?.length ?? 0) > 1 ? 'NF com várias caixas — altere pelo Scanner' : undefined}>Caixa {l.box || '—'}</span>
                 )}
                 <label className="flex items-center gap-1.5 text-xs text-t3">
                   Adic.
@@ -971,7 +971,7 @@ function NfList({ kind, lines, soma, expanded, setExpanded, locked, saving, onMo
                     {b2c ? (
                       <>
                         <td className="px-2 py-1.5 text-right">
-                          {!locked && oid != null ? (
+                          {!locked && oid != null && (l.boxes?.length ?? 0) <= 1 ? (
                             <select
                               value={effBox}
                               disabled={saving}
@@ -983,7 +983,9 @@ function NfList({ kind, lines, soma, expanded, setExpanded, locked, saving, onMo
                               {effBox && !(CANONICAL_BOXES as readonly string[]).includes(effBox) && <option value={effBox}>{effBox} (antigo)</option>}
                               {CANONICAL_BOXES.map(k => <option key={k} value={k}>{k}</option>)}
                             </select>
-                          ) : (l.box || '—')}
+                          ) : (
+                            <span title={(l.boxes?.length ?? 0) > 1 ? 'NF com várias caixas — altere pelo Scanner' : undefined}>{l.box || '—'}</span>
+                          )}
                         </td>
                         <td className="px-2 py-1.5 text-right font-mono">{brl(l.adic_caixa)}</td>
                       </>

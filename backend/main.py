@@ -208,6 +208,14 @@ def run_light_migrations():
             )).fetchone()
             if box_key_len and box_key_len[0] is not None and box_key_len[0] < 30:
                 index_migrations.append("ALTER TABLE billing_box_prices ALTER COLUMN box_key TYPE VARCHAR(30)")
+            # 02/12/2026: várias caixas por NF — o snapshot do faturamento guarda
+            # "3, 3, Própria M" numa coluna que era VARCHAR(50).
+            line_box_len = db.execute(text(
+                "SELECT character_maximum_length FROM information_schema.columns "
+                "WHERE table_name='billing_closing_lines' AND column_name='box'"
+            )).fetchone()
+            if line_box_len and line_box_len[0] is not None and line_box_len[0] < 200:
+                index_migrations.append("ALTER TABLE billing_closing_lines ALTER COLUMN box TYPE VARCHAR(200)")
             # 16/10/2026: scanning_logs.error_message 500 -> 2000. O motivo da
             # interrupção passou a ser montado a partir de uma lista de SKUs e
             # estourava os 500. Alargar VARCHAR no Postgres não reescreve a

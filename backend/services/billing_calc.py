@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from .. import models
 from ..models import FileType, OrderStatus
+from . import order_boxes
 
 
 # Unificação de 01/09/2026: TODOS estes parâmetros vivem só em
@@ -336,7 +337,7 @@ def list_month_orders(db: Session, seller_id: int, ref_month: str) -> list[model
     start, end = month_range(ref_month)
     return (
         db.query(models.Order)
-        .options(joinedload(models.Order.items))
+        .options(joinedload(models.Order.items), joinedload(models.Order.boxes))
         .filter(
             models.Order.seller_id == seller_id,
             models.Order.imported_at >= start,
@@ -413,32 +414,41 @@ def compute_live(
 
     # cota B: só NFs B2C, caixa normalizada não-nula e fora do grupo A,
     # na ordem imported_at, id (a lista já vem ordenada assim).
-    cota_free: set[int] = set()
+    # 02/12/2026: a cota conta CADA caixa da NF (não a NF). `cota_free[o.id]` =
+    # quantas das caixas cobráveis daquela NF ficaram dentro da cota.
+    cota_free: dict[int, int] = {}
     used = 0
     for o in orders:
         if channels[o.id] != "b2c":
             continue
-        nb = normaliza_box(o.box_used)
-        if nb is None or nb in grupo_a:
-            continue
-        if used < cota:
-            cota_free.add(o.id)
-            used += 1
+        for k in order_boxes.box_keys(o):
+            nb = normaliza_box(k)
+            if nb is None or nb in grupo_a:
+                continue
+            if used < cota:
+                cota_free[o.id] = cota_free.get(o.id, 0) + 1
+                used += 1
 
     b2c_lines, b2b_lines = [], []
     soma_b2c = soma_b2b = 0.0
 
     for o in orders:
         ov = overrides.get(o.id) or {}
-        nb = normaliza_box(o.box_used)
+        keys = order_boxes.box_keys(o)
+        nb = normaliza_box(keys[0]) if keys else None      # 1ª caixa (compatível)
+        box_text = ", ".join(keys) if keys else o.box_used
         if channels[o.id] == "b2c":
-            sem_caixa = nb is None
-            if sem_caixa:
-                adic = 0.0
-            elif nb in grupo_a or o.id in cota_free:
-                adic = 0.0
-            else:
-                adic = float(box_prices.get(nb) or 0.0)
+            sem_caixa = not keys or all(normaliza_box(k) is None for k in keys)
+            adic = 0.0
+            free_left = cota_free.get(o.id, 0)
+            for k in keys:                                  # cada caixa paga a sua
+                nk = normaliza_box(k)
+                if nk is None or nk in grupo_a:
+                    continue
+                if free_left > 0:
+                    free_left -= 1
+                    continue
+                adic += float(box_prices.get(nk) or 0.0)
             manual_adic = float(ov.get("b2b_adicional") or 0.0)   # adicional manual da NF (genérico)
             total = preco_b2c + adic + manual_adic
             soma_b2c += total
@@ -447,7 +457,8 @@ def compute_live(
                 "nf_number": o.nf_number,
                 "order_date": o.order_date.isoformat() if o.order_date else None,
                 "imported_at": o.imported_at.isoformat() if o.imported_at else None,
-                "box": o.box_used,
+                "box": box_text,
+                "boxes": keys,
                 "box_norm": nb,
                 "itens": order_qty(o),
                 "adic_caixa": r2(adic),
@@ -470,7 +481,8 @@ def compute_live(
                 "nf_number": o.nf_number,
                 "order_date": o.order_date.isoformat() if o.order_date else None,
                 "imported_at": o.imported_at.isoformat() if o.imported_at else None,
-                "box": o.box_used,
+                "box": box_text,
+                "boxes": keys,
                 "itens": order_qty(o),
                 "valor_caixa_b2b": r2(cb2b),
                 "manuseio_b2b": r2(mb2b),
@@ -675,6 +687,7 @@ def read_frozen(db: Session, closing: models.BillingMonthlyClosing) -> dict:
             "order_date": ln.order_date.isoformat() if ln.order_date else None,
             "imported_at": ln.imported_at.isoformat() if ln.imported_at else None,
             "box": ln.box,
+            "boxes": [x.strip() for x in ln.box.split(",") if x.strip()] if ln.box else [],
             "total": r2(ln.total),
             "note": "",
         }
@@ -686,7 +699,7 @@ def read_frozen(db: Session, closing: models.BillingMonthlyClosing) -> dict:
             d.update({"adic_caixa": r2(ln.adic_caixa), "adic_manual": r2(_man),
                       "b2b_adicional": r2(_man),
                       "manuseio": r2(float(ln.manuseio or 0.0) - _man),
-                      "sem_caixa": ln.sem_caixa, "box_norm": normaliza_box(ln.box),
+                      "sem_caixa": ln.sem_caixa, "box_norm": normaliza_box(ln.box.split(",")[0].strip() if ln.box else ln.box),
                       "itens": ln.itens, "auto_channel": "b2c"})
             b2c_lines.append(d)
         else:

@@ -653,6 +653,13 @@ export interface OrderExpiryAllocation {
   lot_name?: string | null;
 }
 
+export interface OrderBoxesResponse {
+  order_id: number;
+  box_used: string | null;
+  boxes: string[];
+  order_completed: boolean;
+}
+
 export const scanningApi = {
   /** Vencimentos (FEFO) que o operador deve usar em cada SKU da NF de saída. */
   orderExpiryAllocation: (orderId: number) =>
@@ -810,14 +817,21 @@ export const scanningApi = {
       {},
     ),
   suggestedBox: (orderId: number) =>
-    api.get<{ order_id: number; seller_default: string | null; suggested: string | null; box_used: string | null; effective: string | null }>(
+    api.get<{ order_id: number; seller_default: string | null; suggested: string | null; box_used: string | null; boxes?: string[]; effective: string | null }>(
       `/scanning/orders/${orderId}/suggested-box`
     ),
   saveOrderBox: (orderId: number, boxUsed: string | null) =>
-    api.patch<{ order_id: number; box_used: string | null; order_completed: boolean }>(
+    api.patch<{ order_id: number; box_used: string | null; boxes?: string[]; order_completed: boolean }>(
       `/scanning/orders/${orderId}/box`,
       { box_used: boxUsed }
     ),
+  // Várias caixas por NF (02/12/2026): clicar acrescenta; a mesma pode repetir.
+  addOrderBox: (orderId: number, box: string) =>
+    api.post<OrderBoxesResponse>(`/scanning/orders/${orderId}/boxes`, { box }),
+  removeOrderBox: (orderId: number, index: number, box: string) =>
+    api.delete<OrderBoxesResponse>(`/scanning/orders/${orderId}/boxes/${index}`, { params: { box } }),
+  clearOrderBoxes: (orderId: number) =>
+    api.delete<OrderBoxesResponse>(`/scanning/orders/${orderId}/boxes`),
 };
 
 

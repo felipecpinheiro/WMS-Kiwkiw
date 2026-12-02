@@ -373,12 +373,29 @@ class Order(Base):
     items = relationship("OrderItem", back_populates="order", cascade="all, delete-orphan")
     session = relationship("PickingSession", back_populates="orders")
     scanning_logs = relationship("ScanningLog", back_populates="order")
+    # Várias caixas por NF (02/12/2026). Lista vazia = NF antiga/sem caixa: vale
+    # só `box_used` (ver services/order_boxes.py). Com linhas, `box_used` é
+    # sempre a 1ª caixa — por isso o que já lia `box_used` continua funcionando.
+    boxes = relationship("OrderBox", cascade="all, delete-orphan",
+                         order_by="OrderBox.position, OrderBox.id")
 
     __table_args__ = (
         Index("ix_orders_nf_seller", "nf_number", "seller_id"),
         Index("ix_orders_status", "status"),
         Index("ix_orders_date", "order_date"),
     )
+
+
+class OrderBox(Base):
+    """Uma caixa usada na NF (02/12/2026). A mesma caixa pode repetir (2× caixa 3)."""
+    __tablename__ = "order_boxes"
+
+    id = Column(Integer, primary_key=True, index=True)
+    order_id = Column(Integer, ForeignKey("orders.id"), nullable=False, index=True)
+    box_key = Column(String(50), nullable=False)
+    position = Column(Integer, nullable=False, default=0)
+    added_by_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    added_at = Column(DateTime, default=now_brasilia)
 
 
 class OrderItem(Base):
@@ -815,7 +832,7 @@ class BillingClosingLine(Base):
     order_date = Column(Date, nullable=True)
     imported_at = Column(DateTime, nullable=True)
     channel = Column(String(3), nullable=False)           # 'b2c' | 'b2b'
-    box = Column(String(50), nullable=True)
+    box = Column(String(200), nullable=True)   # 02/12/2026: 50 -> 200 (várias caixas: "3, 3, Própria M")
     itens = Column(Integer, nullable=True)                # soma das qtds da NF (congelada)
     adic_caixa = Column(Float, default=0.0, nullable=False)
     manuseio = Column(Float, default=0.0, nullable=False)

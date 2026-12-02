@@ -24,6 +24,38 @@ Este projeto está em fase de testes ativos com pessoas reais. Qualquer mudança
 
 ---
 
+## Mudanças Recentes — 02/12/2026 (2ª) — Várias caixas por NF
+
+**Sem commit e sem push** (aguarda o dono). Tabela nova `order_boxes` (nasce pelo `create_all`); só a coluna
+`billing_closing_lines.box` foi alargada (50 → 200, migração idempotente). **Sem carga de dados antigos.**
+
+| Ponto | Regra |
+|---|---|
+| Modelo | `order_boxes` (NF, caixa, posição, quem, quando). Tabela **vazia** = vale só `Order.box_used` (NF antiga/1 caixa). Com linhas, `box_used` = **1ª caixa** — tudo que já lia `box_used` segue valendo |
+| Fonte única | `services/order_boxes.py` (`box_keys`, `add_box`, `remove_box_at`, `clear_boxes`, `replace_with_single`) |
+| Scanner | Cada clique **acrescenta** uma caixa; a mesma repete ("3 ×2"). Etiquetas com ✕ e "Limpar caixas". Teto de **10** por NF (`MAX_BOXES_PER_ORDER`, decisão minha, não confirmada) |
+| API | `POST /scanning/orders/{id}/boxes`, `DELETE .../boxes/{posição}?box=` (409 se a caixa da posição mudou), `DELETE .../boxes`. `PATCH .../box` (antigo) **troca tudo por uma única caixa**. `suggested-box` devolve `boxes` |
+| Permissão | NF concluída/interrompida: **só gerente e admin** mexem (vale também para o `PATCH` antigo — antes qualquer cargo podia). NF cancelada: 400 |
+| Auditoria | `AuditLog` `Order` / `ADD_BOX`, `REMOVE_BOX`, `CLEAR_BOXES` |
+| Conclusão | Ter a 1ª caixa com tudo bipado conclui a NF, como antes |
+| Faturamento B2C | **Cada caixa paga o adicional dela**; cota mensal e grupo A valem **caixa a caixa**. B2B inalterado. NF com 1 caixa dá o mesmo valor de antes |
+| Insumos | Regra de caixa própria consome **por caixa** (2× Própria M = 2 × quantidade) |
+| Faturamento (tela) | NF com várias caixas mostra o texto "3, 3" (sem seletor); trocar só pelo Scanner |
+| Fechado | Snapshot guarda `"3, 3"` em `box`; meses fechados não mudam |
+
+| Situação | Armadilha | Como evitar |
+|---|---|---|
+| Ler a caixa de uma NF | `box_used` é só a 1ª | Usar `order_boxes.box_keys(order)` |
+| Tela do Faturamento em NF com várias caixas | O seletor de caixa única trocaria tudo por uma | O seletor some quando `boxes.length > 1` |
+| Portal e CSV | **Não mostram caixa hoje** e nada foi acrescentado | Se o dono quiser, é mudança à parte |
+
+**Testes:** 28 verificações (adicionar/repetir/remover/limpar, NF antiga, PATCH antigo, permissões, limite, faturamento
+com cota e grupo A, insumos, auditoria) verdes em **SQLite e PostgreSQL** descartáveis; `tsc --noEmit` ok.
+**Não testado:** tela do Scanner no navegador (altura do topo com a linha de etiquetas), leitor físico, fechar um mês
+real, migração do alargamento da coluna em banco existente.
+
+---
+
 ## Mudanças Recentes — 02/12/2026 — Abrir NF pelo clique só para admin e gerente
 
 **Sem commit e sem push** (aguarda o dono). Só `Scanner.tsx` e `routers/scanning.py`. Sem tabela, coluna ou migração.

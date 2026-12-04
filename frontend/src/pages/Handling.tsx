@@ -249,6 +249,16 @@ function statusInfo(status: string, isEntrada = false) {
   }
 }
 
+// Situação de cada NF no card de entrada. Tokens semânticos (ok/info/warn/bad/
+// brand) para ficar legível no tema claro e no escuro.
+const NF_SITUATION: Record<string, { label: string; icon: string; cls: string }> = {
+  done:     { label: 'Finalizada',      icon: '✓', cls: 'text-ok bg-ok-soft' },
+  paused:   { label: 'Pausada',         icon: '⏸', cls: 'text-info bg-info-soft' },
+  scanning: { label: 'Em conferência',  icon: '▶', cls: 'text-brand bg-brand-soft' },
+  open:     { label: 'A conferir',      icon: '',  cls: 'text-warn bg-warn-soft' },
+  held:     { label: 'Retida (SKU sem produto ou descontinuado)', icon: '🔒', cls: 'text-bad bg-bad-soft' },
+};
+
 // ── Session Card ──────────────────────────────────────────────────────────────
 
 function HandlingCard({
@@ -419,6 +429,28 @@ function HandlingCard({
           <p className="text-[9px] text-t4">Pendente</p>
         </div>
       </div>
+
+      {/* NFs do card — só entrada (04/12/2026). Só para ver: o clique segue
+          abrindo a bipagem do card. */}
+      {isEntrada && !!card.nfs?.length && (
+        <div className="mb-3">
+          <p className="text-[10px] text-t4 mb-1">NFs neste card</p>
+          <div className="flex flex-wrap gap-1">
+            {card.nfs.map(nf => {
+              const s = NF_SITUATION[nf.situation] ?? NF_SITUATION.open;
+              return (
+                <span
+                  key={nf.order_id}
+                  title={`NF ${nf.nf_number} — ${s.label}`}
+                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[11px] font-mono font-semibold ${s.cls}`}
+                >
+                  {s.icon}{nf.nf_number}
+                </span>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Footer CTA */}
       <div className="flex items-center justify-end pt-2 border-t border-line-soft">

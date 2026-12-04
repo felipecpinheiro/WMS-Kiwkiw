@@ -276,6 +276,8 @@ export interface SessionCard {
    * pending_orders — a NF pausada continua EM ABERTO; isto é só o badge.
    */
   paused_orders?: number;
+  /** NFs do card de ENTRADA (vazia na saída), já ordenadas pelo servidor. */
+  nfs?: { order_id: number; nf_number: string; situation: 'scanning' | 'paused' | 'open' | 'held' | 'done' }[];
 }
 
 export interface DuplicateOrderInfo {

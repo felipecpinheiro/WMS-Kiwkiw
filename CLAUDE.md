@@ -24,6 +24,23 @@ Este projeto está em fase de testes ativos com pessoas reais. Qualquer mudança
 
 ---
 
+## Mudanças Recentes — 04/12/2026 — NFs listadas no card de ENTRADA (Manuseios)
+
+Só `routers/scanning.py` (`session_cards`), `api.ts` e `Handling.tsx`. **Sem consulta nova, tabela ou migração.**
+
+| Ponto | Regra |
+|---|---|
+| Onde | Card de **entrada** em Manuseios, bloco "NFs neste card" abaixo dos números. Saída **não** tem (card pode ter centenas de NFs) |
+| Dado | `nfs: [{order_id, nf_number, situation}]` no card; lista vazia na saída. Montado com o que já está em memória |
+| Situação | `done` (concluída/interrompida), `paused`, `scanning`, `open`, `held` (sem produto/descontinuado — entra na lista apesar de ficar fora dos totais) |
+| Ordem | em conferência → pausada → a conferir → retida → finalizada, depois nº da NF |
+| Clique | Só visual (tooltip). Clicar no card continua abrindo a bipagem |
+
+**Testes:** `tsc` ok; 327 cards de entrada no banco local com `len(nfs) == total + held`, nenhum de saída com lista;
+tela nos temas escuro e claro. **Não testado:** operador e NF retida na tela (sem caso no banco local).
+
+---
+
 ## Mudanças Recentes — 02/12/2026 (2ª) — Várias caixas por NF
 
 **Sem commit e sem push** (aguarda o dono). Tabela nova `order_boxes` (nasce pelo `create_all`); só a coluna

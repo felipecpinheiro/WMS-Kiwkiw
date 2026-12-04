@@ -3797,6 +3797,28 @@ def session_cards(
             ft_val = session.file_type.value if hasattr(session.file_type, "value") else session.file_type
             file_type_val = "entrada" if (ft_val or "").lower() == "entrada" else "saida"
 
+            # NFs do card de ENTRADA (04/12/2026) — número e situação, para o
+            # card mostrar quais notas estão dentro dele. Só entrada: na saída
+            # um card pode ter centenas de NFs. Tudo já está em memória, sem
+            # consulta nova. Retidas entram também (estão fora dos totais).
+            nfs_list: list = []
+            if file_type_val == "entrada":
+                _order_rank = {"scanning": 0, "paused": 1, "open": 2, "held": 3, "done": 4}
+                for _o in orders + held_here:
+                    _st = _o.status.value if hasattr(_o.status, "value") else _o.status
+                    if _o.id in held_ids:
+                        _sit = "held"
+                    elif _st in _done_status:
+                        _sit = "done"
+                    elif _o.id in paused_ids:
+                        _sit = "paused"
+                    elif _st == "scanning":
+                        _sit = "scanning"
+                    else:
+                        _sit = "open"
+                    nfs_list.append({"order_id": _o.id, "nf_number": _o.nf_number, "situation": _sit})
+                nfs_list.sort(key=lambda n: (_order_rank[n["situation"]], str(n["nf_number"] or "")))
+
             cards.append({
                 "card_id": f"{session.id}_{sid}",
                 "session_id": session.id,
@@ -3831,6 +3853,8 @@ def session_cards(
                 # sem botão de cadastro, só aviso.
                 "discontinued_orders": len(discontinued_here),
                 "discontinued_skus": discontinued_skus_here,
+                # Só entrada; lista vazia na saída.
+                "nfs": nfs_list,
             })
 
     return cards

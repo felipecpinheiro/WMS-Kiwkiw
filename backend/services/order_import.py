@@ -940,6 +940,9 @@ def import_excel_orders(
                         models.Order.imported_at, models.Order.status,
                     )
                     .filter(models.Order.seller_id == sid)
+                    # 08/12/2026: NF cancelada não conta como duplicata — subir
+                    # de novo uma NF cancelada por engano cria uma NF nova e ativa.
+                    .filter(models.Order.status != models.OrderStatus.CANCELLED)
                     .order_by(models.Order.id)
                     .all()
                 )

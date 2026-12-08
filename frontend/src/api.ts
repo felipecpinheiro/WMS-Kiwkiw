@@ -553,6 +553,7 @@ export const ordersApi = {
       file_type?: 'Entrada' | 'Saída';
       for_billing?: boolean;
       force_duplicates?: boolean;
+      skip_duplicates?: boolean;
       generate_sep_pdf?: boolean;
       generate_exp_pdf?: boolean;
       inactive_seller_decisions?: Record<number, 'reactivate' | 'ignore'>;
@@ -566,6 +567,7 @@ export const ordersApi = {
     form.append('file_type', opts.file_type || 'Saída');
     form.append('for_billing', String(opts.for_billing ?? true));
     form.append('force_duplicates', String(opts.force_duplicates ?? false));
+    form.append('skip_duplicates', String(opts.skip_duplicates ?? false));
     if (opts.inactive_seller_decisions && Object.keys(opts.inactive_seller_decisions).length > 0) {
       form.append('inactive_seller_decisions', JSON.stringify(opts.inactive_seller_decisions));
     }

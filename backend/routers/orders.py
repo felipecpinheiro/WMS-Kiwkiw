@@ -90,6 +90,7 @@ def import_orders(
     file_type: str = Form("Saída", description="'Entrada' ou 'Saída' (aplica-se a TODOS os pedidos do arquivo)"),
     for_billing: bool = Form(True, description="Considerar este arquivo para faturamento (aplica-se a TODOS os pedidos)"),
     force_duplicates: bool = Form(False, description="Se True, reimporta mesmo havendo NFs já presentes no banco"),
+    skip_duplicates: bool = Form(False, description="Se True, sobe o arquivo SEM as NFs já presentes no banco"),
     inactive_seller_decisions: Optional[str] = Form(
         None, description='JSON {"<seller_id>": "reactivate"|"ignore"} — decisões para sellers inativos encontrados no arquivo'
     ),
@@ -166,6 +167,7 @@ def import_orders(
         file_type=file_type_enum,
         for_billing=for_billing,
         force_duplicates=force_duplicates,
+        skip_duplicates=skip_duplicates,
         inactive_seller_decisions=decisions_dict,
         seller_link_decisions=seller_link_decisions_dict,
         upload_id=upload_id,

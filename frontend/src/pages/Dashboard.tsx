@@ -945,6 +945,7 @@ export default function DashboardPage() {
     forceDuplicates: boolean,
     decisionsOverride?: Record<number, 'reactivate' | 'ignore'>,
     sellerLinkOverride?: Record<string, SellerLinkDecision>,
+    skipDuplicates: boolean = false,
   ) => {
     if (!pendingFile) return;
     const decisions = decisionsOverride ?? inactiveDecisions;
@@ -972,6 +973,7 @@ export default function DashboardPage() {
         file_type: fileType,
         for_billing: forBilling,
         force_duplicates: forceDuplicates,
+        skip_duplicates: skipDuplicates,
         generate_sep_pdf: generateSepPdf,
         generate_exp_pdf: generateExpPdf,
         inactive_seller_decisions: decisions,
@@ -1022,7 +1024,7 @@ export default function DashboardPage() {
       }
 
       // Backend detectou NFs já importadas → exibe modal de confirmação.
-      if (requires_confirmation && !forceDuplicates) {
+      if (requires_confirmation && !forceDuplicates && !skipDuplicates) {
         setDuplicates(dups);
         setUploadModalOpen(false);
         setDuplicateModalOpen(true);
@@ -1032,10 +1034,18 @@ export default function DashboardPage() {
       if (!success) {
         const detail = errors?.[0] || message || 'Erro ao importar arquivo';
         toast.error(detail);
+        if (skipDuplicates) {
+          setDuplicateModalOpen(false);
+          setDuplicates([]);
+          setPendingFile(null);
+        }
         return;
       }
 
       toast.success(`${orders_imported} pedido(s) importado(s) — Sessão #${session_id}`);
+      if (skipDuplicates && duplicates.length > 0) {
+        toast(`${duplicates.length} NF(s) duplicada(s) ficaram de fora`, { icon: 'ℹ️' });
+      }
       if (orders_with_kits > 0) {
         toast.success(`${orders_with_kits} pedido(s) com kits expandidos automaticamente`);
       }
@@ -1113,6 +1123,9 @@ export default function DashboardPage() {
 
   // Passo 3 (opcional): após ver duplicatas, usuário confirma reimportação
   const handleForceImport = () => runImport(true);
+
+  // Alternativa: sobe todo o resto, deixando de fora as NFs já importadas
+  const handleSkipDuplicatesImport = () => runImport(false, undefined, undefined, true);
 
   const handleCancelUpload = () => {
     if (uploading) return;
@@ -2411,10 +2424,19 @@ export default function DashboardPage() {
               </button>
               <button
                 onClick={handleForceImport}
-                className="px-4 py-2 text-sm rounded-lg font-medium text-t1 transition-all"
-                style={{ background: 'linear-gradient(135deg, #7B63E8 0%, #5B43C8 100%)' }}
+                disabled={uploading}
+                className="px-4 py-2 text-sm rounded-lg border border-line text-t3 hover:text-t1 hover:border-line-strong transition-all disabled:opacity-50"
               >
                 Reimportar mesmo assim
+              </button>
+              <button
+                onClick={handleSkipDuplicatesImport}
+                disabled={uploading}
+                className="px-4 py-2 text-sm rounded-lg font-medium text-white transition-all disabled:opacity-50"
+                style={{ background: 'linear-gradient(135deg, #7B63E8 0%, #5B43C8 100%)' }}
+                title="Sobe todas as outras NFs do arquivo e deixa de fora as já importadas"
+              >
+                Subir sem as duplicadas
               </button>
             </div>
           </div>

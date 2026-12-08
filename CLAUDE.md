@@ -24,6 +24,20 @@ Este projeto está em fase de testes ativos com pessoas reais. Qualquer mudança
 
 ---
 
+## Mudanças Recentes — 08/12/2026 — "Subir sem as duplicadas" no import
+
+Só `order_import.py`, `routers/orders.py`, `api.ts` e `Dashboard.tsx`. Sem tabela ou migração.
+
+| Ponto | Regra |
+|---|---|
+| Tela | Quadro de NFs duplicadas ganhou **"Subir sem as duplicadas"** (botão em destaque); "Reimportar mesmo assim" e "Cancelar" iguais |
+| Servidor | `POST /orders/import` aceita `skip_duplicates`. As duplicadas entram em `ignored_order_keys` **antes** de criar a sessão: total, progresso e baixa de estoque nascem sem elas. Aviso por NF pulada (sem AuditLog próprio) |
+| Tudo duplicado | Responde "Nada para subir" e **não cria sessão vazia** |
+
+**Testes:** 12 verificações em SQLite e PostgreSQL descartáveis; `tsc` ok. **Não testado:** o botão no navegador.
+
+---
+
 ## Mudanças Recentes — 04/12/2026 — NFs listadas no card de ENTRADA (Manuseios)
 
 Só `routers/scanning.py` (`session_cards`), `api.ts` e `Handling.tsx`. **Sem consulta nova, tabela ou migração.**

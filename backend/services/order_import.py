@@ -525,6 +525,7 @@ def import_excel_orders(
     file_type: Optional["models.FileType"] = None,
     for_billing: bool = True,
     force_duplicates: bool = False,
+    skip_duplicates: bool = False,
     inactive_seller_decisions: Optional[dict] = None,
     seller_link_decisions: Optional[dict] = None,
     upload_id: Optional[str] = None,
@@ -948,6 +949,7 @@ def import_excel_orders(
             return idx
 
         _dup_pairs = []  # (DuplicateOrderInfo, order_data, seller_obj)
+        _dup_order_keys = []  # order_keys das duplicatas (para skip_duplicates)
         for order_key, order_data in orders_dict.items():
             if order_key in ignored_order_keys:
                 continue
@@ -976,6 +978,7 @@ def import_excel_orders(
                     ) if existing.status is not None else None,
                 )
                 duplicates_info.append(info)
+                _dup_order_keys.append(order_key)
                 _dup_pairs.append((info, order_data, seller_obj))
 
         # Itens das duas NFs (só das duplicatas, que são poucas) para o modal
@@ -1016,6 +1019,29 @@ def import_excel_orders(
                     {k: v["quantity"] for k, v in old_sum.items()}
                     == {k: v["quantity"] for k, v in new_sum.items()}
                 )
+
+        # ── Subir sem as duplicadas (08/12/2026) ─────────────────────────────
+        # Escolha do usuário no quadro de duplicatas: as NFs já importadas
+        # entram em ignored_order_keys ANTES de criar a sessão, então total da
+        # sessão, progresso e baixa de estoque já nascem sem elas.
+        if duplicates_info and skip_duplicates and not force_duplicates:
+            for _k in _dup_order_keys:
+                ignored_order_keys.add(_k)
+            for d in duplicates_info:
+                warnings.append(
+                    f"NF {d.nf_number} ({d.seller_name}) já importada — ignorada a pedido do usuário"
+                )
+            if len(orders_dict) - len(ignored_order_keys) <= 0:
+                return schemas.ImportResult(
+                    success=False,
+                    message="Todas as NFs deste arquivo já foram importadas. Nada para subir.",
+                    total_rows=total_rows,
+                    orders_imported=0,
+                    orders_with_kits=0,
+                    errors=[],
+                    warnings=warnings,
+                )
+            duplicates_info = []  # não são mais duplicatas a reimportar
 
         if duplicates_info and not force_duplicates:
             # Aborta sem criar sessão — frontend vai perguntar ao usuário

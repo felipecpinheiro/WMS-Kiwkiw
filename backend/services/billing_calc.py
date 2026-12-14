@@ -127,12 +127,14 @@ CANONICAL_BOXES = [
     "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11",
     "Saco de Embarque",
     "Própria PP", "Própria P", "Própria M", "Própria G", "Própria GG", "Próprio Saco de Embarque",
+    "B2B 1", "B2B 2",   # 14/12/2026 — caixas próprias; o nome NÃO torna a NF B2B
 ]
 
 # Caixas que o próprio seller envia (viram também um "insumo" travado — ver
 # services/supply_calc.py). Usado só para identificar o grupo; a cor/tooltip
 # do botão no Scanner fica no frontend (PROPRIO_BOXES em api.ts).
-PROPRIO_BOXES = ["Própria PP", "Própria P", "Própria M", "Própria G", "Própria GG", "Próprio Saco de Embarque"]
+PROPRIO_BOXES = ["Própria PP", "Própria P", "Própria M", "Própria G", "Própria GG", "Próprio Saco de Embarque",
+                 "B2B 1", "B2B 2"]
 
 
 def normaliza_box(raw) -> Optional[str]:
@@ -167,6 +169,11 @@ def parse_grupo_a(txt: str) -> set[str]:
         return set()
     out: set[str] = set()
     for part in str(txt).split(","):
+        # Canônica exata primeiro: "B2B 1" tem números no nome e viraria as
+        # caixas 2 e 1 da Kiwkiw.
+        if part.strip() in CANONICAL_BOXES:
+            out.add(part.strip())
+            continue
         nums = re.findall(r"\d+", part)
         if nums:
             out.update(nums)            # "10" -> {"10"}, legado "1 2" -> {"1","2"}

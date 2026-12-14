@@ -1285,12 +1285,14 @@ export const CANONICAL_BOXES = [
   '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11',
   'Saco de Embarque',
   'Própria PP', 'Própria P', 'Própria M', 'Própria G', 'Própria GG', 'Próprio Saco de Embarque',
+  'B2B 1', 'B2B 2',
 ] as const;
 
 // Caixas que o próprio seller envia — usadas pra estilizar o botão no Scanner
 // (cor diferente) e como âncora dos insumos travados na aba Insumos do Portal.
 export const PROPRIO_BOXES = [
   'Própria PP', 'Própria P', 'Própria M', 'Própria G', 'Própria GG', 'Próprio Saco de Embarque',
+  'B2B 1', 'B2B 2',
 ] as const;
 
 /** Caixa própria configurada por seller (14/12/2026). `label` é só exibição:

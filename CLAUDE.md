@@ -24,6 +24,19 @@ Este projeto está em fase de testes ativos com pessoas reais. Qualquer mudança
 
 ---
 
+## Mudanças Recentes — 14/12/2026 (2ª leva) — Caixas próprias "B2B 1" e "B2B 2"
+
+Duas chaves novas no fim de `CANONICAL_BOXES` (agora **20**) e de `PROPRIO_BOXES` (agora **8**), em `billing_calc.py` e
+`api.ts`. Ligadas para todos os sellers, sem preço (sem adicional); podem ser desligadas e renomeadas como as outras, e
+viram insumo travado. **Sem migração.**
+
+| Situação | Armadilha | Como evitar |
+|---|---|---|
+| Nome da caixa | "B2B 1" **não** torna a NF B2B | A classificação segue por `limite_itens_b2b` ou override |
+| Caixa canônica com número no nome | `parse_grupo_a` extraía os números: "B2B 1" inclusa liberava as caixas 1 e 2 da Kiwkiw | Checa a canônica exata antes |
+
+---
+
 ## Mudanças Recentes — 14/12/2026 (2ª) — Período em Meu Estoque (Portal do Seller)
 
 Sem tabela, coluna ou migração. A tela interna de Estoque não mudou.
@@ -49,7 +62,7 @@ Sem tabela, coluna ou migração. A tela interna de Estoque não mudou.
 
 ## Mudanças Recentes — 14/12/2026 — Caixas próprias por seller (ligar, desligar e renomear)
 
-Só as 6 de `PROPRIO_BOXES` (PP, P, M, G, GG, Próprio Saco). **As da Kiwkiw (1 a 11 e Saco de Embarque) não podem ser
+Só as de `PROPRIO_BOXES` (eram 6; 8 com a 2ª leva, acima). **As da Kiwkiw (1 a 11 e Saco de Embarque) não podem ser
 desligadas nem renomeadas.** Tabela nova `seller_own_boxes` (nasce pelo `create_all`); sem linha = ligada, nome padrão.
 
 | Ponto | Regra |

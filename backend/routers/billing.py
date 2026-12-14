@@ -48,6 +48,7 @@ from ..models import FileType, OrderStatus
 from ..timezone_utils import now_brasilia
 from ..services import billing_calc as calc
 from ..services import billing_docs as docs
+from ..services import seller_boxes
 
 router = APIRouter(prefix="/billing", tags=["Faturamento"])
 
@@ -358,6 +359,9 @@ def _build_payload(db: Session, seller: models.Seller, ref_month: str) -> dict:
         "valor_segurado": valor_segurado,
         "adjustments": adjustments,
         "box_prices": [{"box_key": k, "price": v} for k, v in box_prices.items()],
+        # Apelidos das caixas próprias (14/12/2026). As linhas seguem com a CHAVE:
+        # o seletor de caixa da tela interna grava a partir dela.
+        "box_labels": seller_boxes.labels_of(seller_boxes.own_boxes(db, seller.id)),
         "grupo_a": sorted(calc.parse_grupo_a(params.get("tipos_caixa_inclusos") or "")),
         "inicio_contrato": inicio_contrato,
         "reajuste_alerta": calc.reajuste_alerta(inicio_contrato, ref_month),
@@ -570,6 +574,12 @@ def _ascii(s: str) -> str:
     return re.sub(r"[^A-Za-z0-9_.-]+", "_", s or "")
 
 
+def _internal_doc_payload(payload: dict) -> dict:
+    """PDF/Excel da equipe: caixa própria renomeada sai como "Própria M (Apelido)"."""
+    seller_boxes.rename_payload(payload, payload.get("box_labels") or {}, both=True)
+    return payload
+
+
 @router.get("/closing/{seller_id}/{ref_month}/pdf")
 def closing_pdf(
     seller_id: int, ref_month: str,
@@ -578,7 +588,7 @@ def closing_pdf(
 ):
     _check_month(ref_month)
     seller = _seller_or_404(db, seller_id)
-    payload = _build_payload(db, seller, ref_month)
+    payload = _internal_doc_payload(_build_payload(db, seller, ref_month))
     buf = io.BytesIO(docs.invoice_pdf_bytes(payload))
     fname = f"fatura_{_ascii(payload['seller_name'])}_{ref_month}.pdf"
     return StreamingResponse(buf, media_type="application/pdf",
@@ -593,7 +603,7 @@ def closing_excel(
 ):
     _check_month(ref_month)
     seller = _seller_or_404(db, seller_id)
-    payload = _build_payload(db, seller, ref_month)
+    payload = _internal_doc_payload(_build_payload(db, seller, ref_month))
     buf = io.BytesIO(docs.invoice_xlsx_bytes(payload))
     fname = f"fatura_{_ascii(payload['seller_name'])}_{ref_month}.xlsx"
     return StreamingResponse(
@@ -617,7 +627,7 @@ def closing_excel(
 # tambem os ve no portal (aba Financeiro, bloco recolhivel, so leitura). Segue
 # escondido: tabela global/por seller de preco de caixa, grupo A, mes de inicio
 # do contrato e o aviso de reajuste.
-_SELLER_HIDDEN_TOP = ("box_prices", "grupo_a", "inicio_contrato", "reajuste_alerta")
+_SELLER_HIDDEN_TOP = ("box_prices", "grupo_a", "inicio_contrato", "reajuste_alerta", "box_labels")
 _SELLER_HIDDEN_FATURA: tuple = ()
 
 
@@ -673,12 +683,14 @@ def _seller_doc_payload(payload: dict) -> dict:
     # 12/11/2026: franquia/valor de recebimento agora ficam visiveis (igual ao portal).
     _mask_receipts_for_seller(payload)
     _mask_skus_for_seller(payload)
+    seller_boxes.rename_payload(payload, payload.get("box_labels") or {}, both=False)
     return payload
 
 
 def _strip_for_seller(payload: dict) -> dict:
     _mask_receipts_for_seller(payload)
     _mask_skus_for_seller(payload)
+    seller_boxes.rename_payload(payload, payload.get("box_labels") or {}, both=False)
     for k in _SELLER_HIDDEN_TOP:
         payload.pop(k, None)
     fatura = payload.get("fatura")
@@ -1082,7 +1094,7 @@ def consolidated_zip(
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
         sellers, _ = _sellers_for_month(db, ref_month)
         for seller in sellers:
-            payload = _build_payload(db, seller, ref_month)
+            payload = _internal_doc_payload(_build_payload(db, seller, ref_month))
             zf.writestr(f"fatura_{_ascii(payload['seller_name'])}_{ref_month}.pdf",
                         docs.invoice_pdf_bytes(payload))
     buf.seek(0)

@@ -821,7 +821,7 @@ export const scanningApi = {
       {},
     ),
   suggestedBox: (orderId: number) =>
-    api.get<{ order_id: number; seller_default: string | null; suggested: string | null; box_used: string | null; boxes?: string[]; effective: string | null }>(
+    api.get<{ order_id: number; seller_default: string | null; suggested: string | null; box_used: string | null; boxes?: string[]; effective: string | null; own_boxes?: SellerOwnBox[] }>(
       `/scanning/orders/${orderId}/suggested-box`
     ),
   saveOrderBox: (orderId: number, boxUsed: string | null) =>
@@ -1155,6 +1155,11 @@ export const cadastrosApi = {
   /** Caixa padrão do seller no Scanner (null = sem padrão). manager+ */
   setSellerDefaultBox: (sellerId: number, defaultBox: string | null) =>
     api.put(`/cadastros/sellers/${sellerId}/default-box`, { default_box: defaultBox }),
+  /** Caixas próprias do seller: ligar/desligar e renomear. manager+ */
+  sellerOwnBoxes: (sellerId: number) =>
+    api.get<{ boxes: SellerOwnBox[] }>(`/cadastros/sellers/${sellerId}/own-boxes`),
+  saveSellerOwnBoxes: (sellerId: number, boxes: SellerOwnBox[]) =>
+    api.put<{ boxes: SellerOwnBox[] }>(`/cadastros/sellers/${sellerId}/own-boxes`, { boxes }),
   uploadExperienceFile: (sellerId: number, file: File) => {
     const fd = new FormData();
     fd.append('file', file);
@@ -1282,6 +1287,10 @@ export const CANONICAL_BOXES = [
 export const PROPRIO_BOXES = [
   'Própria PP', 'Própria P', 'Própria M', 'Própria G', 'Própria GG', 'Próprio Saco de Embarque',
 ] as const;
+
+/** Caixa própria configurada por seller (14/12/2026). `label` é só exibição:
+ *  o que se grava na NF é sempre a `box_key`. null = nome padrão. */
+export interface SellerOwnBox { box_key: string; enabled: boolean; label: string | null }
 
 export interface BillingSellerBoxPrices {
   prices: BillingBoxPrice[];      // uma entrada por caixa canônica; price null = usa o global
@@ -1512,6 +1521,7 @@ export interface ClientSupplyRule {
   box_key: string | null;
   source_supply_id: number | null;
   source_supply_name: string | null;
+  box_label?: string | null;      // nome da caixa para este seller
   quantity: number;
 }
 
@@ -1530,6 +1540,7 @@ export interface ClientSupply {
   count_from_date: string;
   locked: boolean;
   box_key: string | null;
+  box_disabled?: boolean;         // caixa própria desligada: números vêm zerados
   entries: ClientSupplyEntry[];
   rules: ClientSupplyRule[];
   total_entradas: number;

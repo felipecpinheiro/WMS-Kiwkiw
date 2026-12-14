@@ -24,6 +24,31 @@ Este projeto está em fase de testes ativos com pessoas reais. Qualquer mudança
 
 ---
 
+## Mudanças Recentes — 14/12/2026 — Caixas próprias por seller (ligar, desligar e renomear)
+
+Só as 6 de `PROPRIO_BOXES` (PP, P, M, G, GG, Próprio Saco). **As da Kiwkiw (1 a 11 e Saco de Embarque) não podem ser
+desligadas nem renomeadas.** Tabela nova `seller_own_boxes` (nasce pelo `create_all`); sem linha = ligada, nome padrão.
+
+| Ponto | Regra |
+|---|---|
+| Onde | Sellers → aba Caixas, quadro "Caixas próprias do seller", com **botão de salvar próprio** (o "Salvar" do cadastro é só do admin). `GET/PUT /cadastros/sellers/{id}/own-boxes`, admin e gerente (este só nos sellers dele). AuditLog `UPDATE_OWN_BOXES` |
+| Apelido | **Só exibição**, até 40 caracteres. `box_used`, `order_boxes`, preço, grupo A, insumo e snapshot guardam sempre a chave ("Própria M") |
+| Bipagem | Só as próprias ligadas, com o apelido. `suggested-box` devolve `own_boxes`; `POST .../boxes` recusa a desligada (400). O `PATCH .../box` (caixa padrão e Faturamento) aceita |
+| Portal | Apelido no Financeiro (tela, PDF, Excel) e nos Insumos, inclusive em meses fechados |
+| Faturamento interno | Os dois: "Própria M (Apelido)". O JSON mantém a chave nas linhas e manda `box_labels` |
+| Insumos | Desligada fica na lista **zerada** e sem lançamento (400). Nada é apagado: religar devolve o saldo. Movimentos mantém o histórico |
+| Cobrança | Não muda |
+| Sem travas (decisão do dono) | Pode desligar todas, repetir apelido e desligar a caixa padrão — que **continua entrando sozinha** na NF |
+| "Caixas do mês por tipo" (Portal) | Passou a contar **caixas**: NF com "3, 5" soma 1 em cada (antes virava um tipo "3, 5"). O total é a soma da coluna, com "Sem caixa" |
+
+Fonte única: `services/seller_boxes.py`. Tela nova que mostre caixa própria precisa trocar a chave pelo apelido
+(`labels_of` / `rename_payload`) e **nunca gravar o apelido**.
+
+**Testes:** 47 verificações em SQLite e PostgreSQL descartáveis; `tsc` ok; conferência na tela (escuro, computador) como
+gerente, operador, seller e admin. **Não testado:** leitor físico, celular, tema claro.
+
+---
+
 ## Mudanças Recentes — 08/12/2026 — "Subir sem as duplicadas" no import
 
 Só `order_import.py`, `routers/orders.py`, `api.ts` e `Dashboard.tsx`. Sem tabela ou migração.

@@ -204,8 +204,18 @@ def list_movements(db: Session, seller_id: int) -> list[dict]:
         .filter(models.ClientSupply.seller_id == seller_id, models.ClientSupply.active == True)  # noqa: E712
         .all()
     )
+    # Apelido das caixas próprias (14/12/2026) — só na exibição. O extrato é
+    # histórico e não é zerado quando a caixa é desligada.
+    from .seller_boxes import labels_of, own_boxes
+    labels = labels_of(own_boxes(db, seller_id))
+    desc_label = {}
+    for k, lb in labels.items():
+        desc_label[f'caixa "{k}"'] = f'caixa "{lb}"'
+        desc_label[f'insumo "{k}"'] = f'insumo "{lb}"'
+
     out: list[dict] = []
     for s in supplies:
+        s_name = labels.get(s.box_key, s.name) if s.locked else s.name
         for e in s.entries:
             if not e.active:
                 continue
@@ -214,15 +224,15 @@ def list_movements(db: Session, seller_id: int) -> list[dict]:
                 note = f"Balanço — saldo ajustado. {e.note}".strip() if e.note else "Balanço — saldo ajustado."
             out.append({
                 "movement_date": e.entry_date, "type": "balanco" if e.is_balance else "entrada",
-                "supply_id": s.id, "supply_name": s.name,
+                "supply_id": s.id, "supply_name": s_name,
                 "quantity": e.quantity, "note": note, "nf_number": None, "rule_desc": None,
             })
         for row in _supply_consumo_rows(db, s, frozenset()):
             out.append({
                 "movement_date": _data_consumo(row),
-                "type": "consumo", "supply_id": s.id, "supply_name": s.name,
+                "type": "consumo", "supply_id": s.id, "supply_name": s_name,
                 "quantity": row["quantity"], "note": None,
-                "nf_number": row["nf_number"], "rule_desc": row["rule_desc"],
+                "nf_number": row["nf_number"], "rule_desc": desc_label.get(row["rule_desc"], row["rule_desc"]),
             })
     out.sort(key=lambda m: m["movement_date"] or _date.min, reverse=True)
     return out

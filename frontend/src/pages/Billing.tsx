@@ -625,7 +625,7 @@ export default function BillingPage() {
                             setParam('tipos_caixa_inclusos', CANONICAL_BOXES.filter(b => set.has(b)).join(','));
                           }}
                           className={'px-1.5 py-0.5 rounded text-[11px] border ' + (on ? 'border-violet-400 text-violet-200 bg-violet-500/20' : 'border-line-soft text-t4')}>
-                          {k}
+                          {boxWithLabel(k, payload.box_labels)}
                         </button>
                       );
                     })}
@@ -725,11 +725,11 @@ export default function BillingPage() {
             <h2 className="text-sm font-semibold text-t2 mb-1">Notas fiscais de saída — {refMonth}</h2>
             <p className="text-[11px] text-t4 mb-3">Todas as NFs · qualquer status exceto cancelada · por data de importação</p>
             <div className="grid gap-4 lg:grid-cols-2">
-              <NfList kind="b2c" lines={payload.b2c_lines} soma={payload.soma_b2c}
+              <NfList boxLabels={payload.box_labels} kind="b2c" lines={payload.b2c_lines} soma={payload.soma_b2c}
                 expanded={expanded} setExpanded={setExpanded} locked={isClosed} saving={busy}
                 boxLocal={boxLocal}
                 onMove={(oid: number) => moveChannel(oid, 'b2b')} onB2bAdic={setB2bAdic} onSetBox={setOrderBox} />
-              <NfList kind="b2b" lines={payload.b2b_lines} soma={payload.soma_b2b}
+              <NfList boxLabels={payload.box_labels} kind="b2b" lines={payload.b2b_lines} soma={payload.soma_b2b}
                 expanded={expanded} setExpanded={setExpanded} locked={isClosed} saving={busy}
                 onMove={(oid: number) => moveChannel(oid, 'b2c')} onB2bAdic={setB2bAdic} />
             </div>
@@ -853,7 +853,11 @@ function FaturaTable({ f }: any) {
   );
 }
 
-function NfList({ kind, lines, soma, expanded, setExpanded, locked, saving, onMove, onB2bAdic, onSetBox, boxLocal }: any) {
+/** Caixa própria renomeada pelo seller: "Própria M (Apelido)". Aceita "3, Própria M". */
+const boxWithLabel = (txt: string, labels?: Record<string, string>): string =>
+  txt.split(',').map(p => { const k = p.trim(); return labels?.[k] ? `${k} (${labels[k]})` : k; }).join(', ');
+
+function NfList({ kind, lines, soma, expanded, setExpanded, locked, saving, onMove, onB2bAdic, onSetBox, boxLocal, boxLabels }: any) {
   const b2c = kind === 'b2c';
   return (
     <div className="border border-line-soft rounded-xl overflow-hidden">
@@ -895,9 +899,9 @@ function NfList({ kind, lines, soma, expanded, setExpanded, locked, saving, onMo
                     >
                       <option value="" disabled>Caixa —</option>
                       {effBox && !(CANONICAL_BOXES as readonly string[]).includes(effBox) && <option value={effBox}>{effBox} (antigo)</option>}
-                      {CANONICAL_BOXES.map(k => <option key={k} value={k}>{k}</option>)}
+                      {CANONICAL_BOXES.map(k => <option key={k} value={k}>{boxWithLabel(k, boxLabels)}</option>)}
                     </select>
-                  ) : <span className="text-xs text-t3" title={(l.boxes?.length ?? 0) > 1 ? 'NF com várias caixas — altere pelo Scanner' : undefined}>Caixa {l.box || '—'}</span>
+                  ) : <span className="text-xs text-t3" title={(l.boxes?.length ?? 0) > 1 ? 'NF com várias caixas — altere pelo Scanner' : undefined}>Caixa {l.box ? boxWithLabel(l.box, boxLabels) : '—'}</span>
                 )}
                 <label className="flex items-center gap-1.5 text-xs text-t3">
                   Adic.
@@ -981,10 +985,10 @@ function NfList({ kind, lines, soma, expanded, setExpanded, locked, saving, onMo
                             >
                               <option value="" disabled>—</option>
                               {effBox && !(CANONICAL_BOXES as readonly string[]).includes(effBox) && <option value={effBox}>{effBox} (antigo)</option>}
-                              {CANONICAL_BOXES.map(k => <option key={k} value={k}>{k}</option>)}
+                              {CANONICAL_BOXES.map(k => <option key={k} value={k}>{boxWithLabel(k, boxLabels)}</option>)}
                             </select>
                           ) : (
-                            <span title={(l.boxes?.length ?? 0) > 1 ? 'NF com várias caixas — altere pelo Scanner' : undefined}>{l.box || '—'}</span>
+                            <span title={(l.boxes?.length ?? 0) > 1 ? 'NF com várias caixas — altere pelo Scanner' : undefined}>{l.box ? boxWithLabel(l.box, boxLabels) : '—'}</span>
                           )}
                         </td>
                         <td className="px-2 py-1.5 text-right font-mono">{brl(l.adic_caixa)}</td>

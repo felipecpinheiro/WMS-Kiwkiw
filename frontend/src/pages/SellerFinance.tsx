@@ -151,16 +151,18 @@ function NfList({ kind, lines, soma }: { kind: 'b2c' | 'b2b'; lines: any[]; soma
 
 // ─── Caixas do mês por tipo ───────────────────────────────────────────────────
 
-/** Uma caixa por NF: conta NFs por tipo de caixa, separado por canal. */
+/** Conta CAIXAS por tipo, separado por canal. NF com várias caixas soma 1 em cada uma. */
 function CaixasMes({ b2c, b2b }: { b2c: any[]; b2b: any[] }) {
   const contagem = useMemo(() => {
     const mapa = new Map<string, { b2c: number; b2b: number }>();
     const soma = (lista: any[], canal: 'b2c' | 'b2b') => {
       for (const l of lista) {
-        const tipo = (l.box || '').trim() || 'Sem caixa';
-        const linha = mapa.get(tipo) ?? { b2c: 0, b2b: 0 };
-        linha[canal] += 1;
-        mapa.set(tipo, linha);
+        const caixas: string[] = l.boxes ?? [];
+        for (const tipo of caixas.length ? caixas : ['Sem caixa']) {
+          const linha = mapa.get(tipo) ?? { b2c: 0, b2b: 0 };
+          linha[canal] += 1;
+          mapa.set(tipo, linha);
+        }
       }
     };
     soma(b2c, 'b2c');
@@ -172,6 +174,7 @@ function CaixasMes({ b2c, b2b }: { b2c: any[]; b2b: any[] }) {
       return a.localeCompare(c, 'pt-BR');
     });
   }, [b2c, b2b]);
+  const total = (canal: 'b2c' | 'b2b') => contagem.reduce((acc, [, q]) => acc + q[canal], 0);
 
   return (
     <div className="border border-line-soft rounded-xl overflow-hidden bg-surface">
@@ -200,8 +203,8 @@ function CaixasMes({ b2c, b2b }: { b2c: any[]; b2b: any[] }) {
             <tfoot>
               <tr className="border-t border-line font-bold">
                 <td className="px-2 py-2.5 text-t2">Total de caixas</td>
-                <td className="px-2 py-2.5 text-right font-mono text-t1">{b2c.length}</td>
-                <td className="px-2 py-2.5 text-right font-mono text-t1">{b2b.length}</td>
+                <td className="px-2 py-2.5 text-right font-mono text-t1">{total('b2c')}</td>
+                <td className="px-2 py-2.5 text-right font-mono text-t1">{total('b2b')}</td>
               </tr>
             </tfoot>
           </table>

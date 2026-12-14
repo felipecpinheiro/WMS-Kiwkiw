@@ -12,7 +12,7 @@ import {
   LogOut, Pause, KeyRound, ClipboardList, Plus, X,
   Ban, RotateCcw, Search, CalendarDays,
 } from 'lucide-react';
-import { scanningApi, cadastrosApi, CANONICAL_BOXES, PROPRIO_BOXES } from '../api';
+import { scanningApi, cadastrosApi, CANONICAL_BOXES, PROPRIO_BOXES, SellerOwnBox } from '../api';
 import type { EntryConference } from '../api';
 import toast from 'react-hot-toast';
 import ThemeToggle from '../components/ThemeToggle';
@@ -295,12 +295,18 @@ export default function ScannerPage() {
   // Várias caixas por NF (02/12/2026): a lista é a verdade; `boxUsed` é a 1ª
   // (é o que as travas de concluir/interromper já olham).
   const [boxList, setBoxList]             = useState<string[]>([]);
+  // Caixas próprias do seller da NF aberta: ligadas e apelido (14/12/2026).
+  // null = ainda não chegou — a linha delas só aparece depois, para o operador
+  // não clicar numa caixa que esse seller não usa.
+  const [ownBoxes, setOwnBoxes]           = useState<SellerOwnBox[] | null>(null);
+  const ownBoxRow: string[] = (ownBoxes ?? []).filter(b => b.enabled).map(b => b.box_key);
+  const boxName = (key: string) => ownBoxes?.find(b => b.box_key === key)?.label || key;
   const boxUsed: string | null = boxList[0] ?? null;
   // "3 ×2 + Própria M" — mesma caixa repetida vira ×N
   const boxSummary = (() => {
     const counts = new Map<string, number>();
     boxList.forEach(b => counts.set(b, (counts.get(b) ?? 0) + 1));
-    return Array.from(counts.entries()).map(([b, n]) => (n > 1 ? `${b} ×${n}` : b)).join(' + ');
+    return Array.from(counts.entries()).map(([b, n]) => (n > 1 ? `${boxName(b)} ×${n}` : boxName(b))).join(' + ');
   })();
   const [boxSaving, setBoxSaving]         = useState(false);
   // Pisca o selo da caixa em vermelho por alguns segundos quando se tenta
@@ -424,10 +430,14 @@ export default function ScannerPage() {
   const defaultBoxTried = useRef<Set<number>>(new Set());
   const activeOrderLoaded = localOrders.some(o => o.id === activeOrderId);
   useEffect(() => {
-    if (!activeOrderId) { setBoxSuggested(null); setBoxList([]); return; }
+    if (!activeOrderId) { setBoxSuggested(null); setBoxList([]); setOwnBoxes(null); return; }
     const orderId = activeOrderId;
+    // Todas ligadas, com o nome padrão: servidor ainda na versão antiga ou falha.
+    const allOwn = PROPRIO_BOXES.map(k => ({ box_key: k as string, enabled: true, label: null }));
+    setOwnBoxes(null);   // a NF anterior pode ser de outro seller
     scanningApi.suggestedBox(orderId).then(async r => {
       setBoxSuggested(r.data.suggested);
+      setOwnBoxes(r.data.own_boxes ?? allOwn);
       setBoxList(r.data.boxes ?? (r.data.box_used ? [r.data.box_used] : []));
       const ord = localOrders.find(o => o.id === orderId);
       if (
@@ -439,7 +449,7 @@ export default function ScannerPage() {
         defaultBoxTried.current.add(orderId);
         await handleBoxSave(r.data.seller_default, orderId);
       }
-    }).catch(() => {});
+    }).catch(() => setOwnBoxes(prev => prev ?? allOwn));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeOrderId, activeOrderLoaded]);
 
@@ -1896,8 +1906,8 @@ export default function ScannerPage() {
                   <div className="flex flex-col gap-1">
                     {[
                       CANONICAL_BOXES.filter(n => !(PROPRIO_BOXES as readonly string[]).includes(n)),
-                      PROPRIO_BOXES,
-                    ].map((row, rowIndex) => (
+                      ownBoxRow,
+                    ].map((row, rowIndex) => row.length === 0 ? null : (
                       <div key={rowIndex} className="flex items-center gap-1 flex-wrap">
                         {row.map(n => {
                           const isProprio = rowIndex === 1;
@@ -1906,7 +1916,7 @@ export default function ScannerPage() {
                               key={n}
                               onClick={() => handleBoxAdd(n)}
                               disabled={boxSaving}
-                              title={(isProprio ? `${n} — caixa/embalagem própria do seller` : `Caixa ${n}`) + ' — clique para adicionar (pode repetir)'}
+                              title={(isProprio ? `${boxName(n) === n ? n : `${boxName(n)} (${n})`} — caixa/embalagem própria do seller` : `Caixa ${n}`) + ' — clique para adicionar (pode repetir)'}
                               className={
                                 'h-7 flex items-center justify-center text-[13px] font-bold rounded-md border transition whitespace-nowrap '
                                 + (n.length > 2 ? 'px-2.5 ' : 'w-7 ')
@@ -1919,7 +1929,7 @@ export default function ScannerPage() {
                                         : 'border-line text-t3 hover:border-violet-400/50 hover:text-brand'))
                               }
                             >
-                              {n}
+                              {boxName(n)}
                             </button>
                           );
                         })}
@@ -1934,11 +1944,11 @@ export default function ScannerPage() {
                             className={'inline-flex items-center gap-1 pl-2 pr-1 h-6 rounded-md text-[12px] font-bold '
                               + ((PROPRIO_BOXES as readonly string[]).includes(b) ? 'bg-ok-soft text-ok' : 'bg-brand-soft text-brand')}
                           >
-                            {(PROPRIO_BOXES as readonly string[]).includes(b) ? b : `Caixa ${b}`}
+                            {(PROPRIO_BOXES as readonly string[]).includes(b) ? boxName(b) : `Caixa ${b}`}
                             <button
                               onClick={() => handleBoxRemove(i)}
                               disabled={boxSaving}
-                              aria-label={`Remover caixa ${b}`}
+                              aria-label={`Remover caixa ${boxName(b)}`}
                               title="Remover esta caixa"
                               className="px-1 leading-none opacity-70 hover:opacity-100"
                             >✕</button>

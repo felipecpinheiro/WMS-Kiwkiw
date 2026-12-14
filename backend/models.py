@@ -688,6 +688,20 @@ class BillingSellerBoxPrice(Base):
     __table_args__ = (UniqueConstraint("seller_id", "box_key", name="uq_billing_seller_box"),)
 
 
+class SellerOwnBox(Base):
+    """Caixa PRÓPRIA por seller (14/12/2026): ligada/desligada e apelido. Sem
+    linha = ligada com o nome padrão. Ver services/seller_boxes.py."""
+    __tablename__ = "seller_own_boxes"
+
+    id = Column(Integer, primary_key=True, index=True)
+    seller_id = Column(Integer, ForeignKey("sellers.id"), nullable=False)
+    box_key = Column(String(30), nullable=False)     # uma das PROPRIO_BOXES
+    enabled = Column(Boolean, default=True, nullable=False)
+    label = Column(String(40), nullable=True)        # só exibição; NULL = nome padrão
+
+    __table_args__ = (UniqueConstraint("seller_id", "box_key", name="uq_seller_own_box"),)
+
+
 class BillingMonthlyClosing(Base):
     """Fechamento de faturamento por (seller x mês 'YYYY-MM')."""
     __tablename__ = "billing_monthly_closings"

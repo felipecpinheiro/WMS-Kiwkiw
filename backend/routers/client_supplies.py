@@ -30,7 +30,7 @@ from ..database import get_db
 from ..auth import get_current_user
 from ..timezone_utils import today_brasilia
 from .. import models, schemas
-from ..services import supply_calc
+from ..services import seller_boxes, supply_calc
 from ..services.billing_calc import CANONICAL_BOXES
 
 router = APIRouter(prefix="/client-supplies", tags=["Insumos do Cliente"])
@@ -82,29 +82,50 @@ def _get_supply(db: Session, seller_id: int, supply_id: int) -> models.ClientSup
     return supply
 
 
-def _rule_to_out(r: models.ClientSupplyRule) -> dict:
+def _supply_name(supply: models.ClientSupply, labels: dict) -> str:
+    """Insumo travado de caixa própria é exibido com o apelido da caixa. No banco
+    o nome continua sendo a chave ("Própria M")."""
+    return labels.get(supply.box_key, supply.name) if supply.locked else supply.name
+
+
+def _rule_to_out(r: models.ClientSupplyRule, labels: dict) -> dict:
     return {
         "id": r.id,
         "rule_type": r.rule_type.value if hasattr(r.rule_type, "value") else r.rule_type,
         "sku": r.sku,
         "box_key": r.box_key,
         "source_supply_id": r.source_supply_id,
-        "source_supply_name": r.source_supply.name if r.source_supply else None,
+        "source_supply_name": _supply_name(r.source_supply, labels) if r.source_supply else None,
+        "box_label": labels.get(r.box_key, r.box_key) if r.box_key else None,
         "quantity": r.quantity,
     }
 
 
-def _to_out(db: Session, supply: models.ClientSupply, de: Optional[date] = None, ate: Optional[date] = None) -> dict:
-    bal = supply_calc.compute_balance(db, supply, de, ate)
+def _is_disabled_box(supply: models.ClientSupply, conf: list) -> bool:
+    return bool(supply.locked and supply.box_key in seller_boxes.disabled_of(conf))
+
+
+def _to_out(db: Session, supply: models.ClientSupply, de: Optional[date] = None, ate: Optional[date] = None,
+            conf: Optional[list] = None) -> dict:
+    if conf is None:
+        conf = seller_boxes.own_boxes(db, supply.seller_id)
+    labels = seller_boxes.labels_of(conf)
+    disabled = _is_disabled_box(supply, conf)
+    # Caixa própria desligada (14/12/2026): o insumo fica na lista, ZERADO. É só
+    # exibição — entradas e consumo continuam no banco e voltam ao religar.
+    bal = (dict.fromkeys(("total_entradas", "consumo_estimado", "saldo_estimado",
+                          "entradas_periodo", "consumo_periodo"), 0)
+           if disabled else supply_calc.compute_balance(db, supply, de, ate))
     return {
         "id": supply.id,
         "seller_id": supply.seller_id,
-        "name": supply.name,
+        "name": _supply_name(supply, labels),
         "count_from_date": supply.count_from_date,
         "locked": supply.locked,
         "box_key": supply.box_key,
-        "entries": [e for e in supply.entries if e.active],
-        "rules": [_rule_to_out(r) for r in supply.rules if r.active],
+        "box_disabled": disabled,
+        "entries": [] if disabled else [e for e in supply.entries if e.active],
+        "rules": [_rule_to_out(r, labels) for r in supply.rules if r.active],
         **bal,
     }
 
@@ -138,7 +159,8 @@ def list_supplies(
         .order_by(models.ClientSupply.locked.desc(), models.ClientSupply.name.asc())
         .all()
     )
-    return [_to_out(db, s, de, ate) for s in supplies]
+    conf = seller_boxes.own_boxes(db, sid)
+    return [_to_out(db, s, de, ate, conf) for s in supplies]
 
 
 @router.get("/movements", response_model=list[schemas.ClientSupplyMovementOut])
@@ -184,11 +206,14 @@ def update_supply(
 ):
     sid = _seller_id_for_write(current_user)
     supply = _get_supply(db, sid, supply_id)
-    if supply.locked and body.name.strip() != supply.name:
+    # A tela devolve o nome que recebeu, que pode ser o apelido da caixa.
+    shown = _supply_name(supply, seller_boxes.labels_of(seller_boxes.own_boxes(db, sid)))
+    if supply.locked and body.name.strip() not in (supply.name, shown):
         raise HTTPException(status_code=400, detail="Este insumo é travado — o nome não pode ser alterado")
     if not body.name.strip():
         raise HTTPException(status_code=422, detail="Nome é obrigatório")
-    supply.name = body.name.strip()
+    if not supply.locked:
+        supply.name = body.name.strip()
     supply.count_from_date = body.count_from_date
     db.commit()
     db.refresh(supply)
@@ -209,6 +234,12 @@ def delete_supply(
     db.commit()
 
 
+def _assert_box_enabled(db: Session, supply: models.ClientSupply) -> None:
+    """Desligada aparece zerada: lançar nela mudaria um saldo que ninguém vê."""
+    if _is_disabled_box(supply, seller_boxes.own_boxes(db, supply.seller_id)):
+        raise HTTPException(status_code=400, detail="Esta caixa está desligada. Fale com a Kiwkiw para ligar.")
+
+
 # ─────────────────────────────────────────────────────────
 # ENTRADAS
 # ─────────────────────────────────────────────────────────
@@ -222,6 +253,7 @@ def add_entry(
 ):
     sid = _seller_id_for_write(current_user)
     supply = _get_supply(db, sid, supply_id)
+    _assert_box_enabled(db, supply)
     if body.quantity <= 0:
         raise HTTPException(status_code=422, detail="Quantidade precisa ser maior que zero")
     db.add(models.ClientSupplyEntry(
@@ -293,6 +325,7 @@ def set_balance(
 ):
     sid = _seller_id_for_write(current_user)
     supply = _get_supply(db, sid, supply_id)
+    _assert_box_enabled(db, supply)
     atual = supply_calc.compute_balance(db, supply)["saldo_estimado"]
     delta = body.new_balance - atual
     if delta == 0:

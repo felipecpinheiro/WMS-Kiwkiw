@@ -10,6 +10,7 @@ Identidade visual Kiwkiw: roxo #7B63E8.
 
 import io
 import json
+from xml.sax.saxutils import escape
 
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
@@ -107,7 +108,7 @@ def invoice_pdf_bytes(p: dict) -> bytes:
         ["Adicional por produto B2B", brl(pr["adic_produto_b2b"]),
          "Franquia de produtos B2B", str(pr["franquia_produtos_b2b"])],
         ["É B2B a partir de (itens)", str(pr["limite_itens_b2b"]),
-         "Tipos de caixa inclusos", pr["tipos_caixa_inclusos"] or "—"],
+         "Tipos de caixa inclusos", escape(pr["tipos_caixa_inclusos"] or "—")],
         ["Cota de caixas / mês", str(pr["cota_caixas_mes"]),
          "Cubagem medida (m³)", str(p["cubagem_m3"])],
         ["Franquia grátis (m³)", str(pr["franquia_m3"]),
@@ -205,7 +206,7 @@ def invoice_pdf_bytes(p: dict) -> bytes:
     # listas
     _append_list(el, "Notas fiscais B2C", h2, hdr, cell, cellr,
                  ["Data", "NF", "Cx", "Itens", "Adic. caixa", "Adic. man.", "Manus.", "Total"],
-                 [[_d(l["order_date"]), l["nf_number"], l["box"] or "—", l["itens"],
+                 [[_d(l["order_date"]), l["nf_number"], escape(l["box"] or "—"), l["itens"],
                    brl(l["adic_caixa"]), brl(l.get("adic_manual") or 0.0),
                    brl(l["manuseio"]), brl(l["total"])]
                   for l in p["b2c_lines"]],

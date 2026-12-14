@@ -11,7 +11,7 @@ import {
   Building2, Plus, Pencil, Trash2, X, Check, Store,
   ClipboardList, Upload, ExternalLink, Search, Wrench,
 } from 'lucide-react';
-import { cadastrosApi, billingApi, CANONICAL_BOXES, DiscontinuedSkuRow, DiscontinuedSkuPreviewRow, ReactivateSkuPreviewRow } from '../api';
+import { cadastrosApi, billingApi, CANONICAL_BOXES, PROPRIO_BOXES, SellerOwnBox, DiscontinuedSkuRow, DiscontinuedSkuPreviewRow, ReactivateSkuPreviewRow } from '../api';
 import toast from 'react-hot-toast';
 import FulfillmentLoader from '../components/FulfillmentLoader';
 import FaixaPedidosEditor from '../components/FaixaPedidosEditor';
@@ -144,6 +144,9 @@ function fieldsToParams(b: BillingFields) {
   };
 }
 
+const OWN_BOXES_DEFAULT: SellerOwnBox[] =
+  PROPRIO_BOXES.map(k => ({ box_key: k, enabled: true, label: null }));
+
 export default function SellersPage() {
   const qc = useQueryClient();
   const navigate = useNavigate();
@@ -169,6 +172,10 @@ export default function SellersPage() {
   const [boxPrices, setBoxPrices]     = useState<Record<string, string>>({});
   // Caixa padrão no Scanner (05/11/2026): valor atual e o original (só grava se mudou)
   const [defaultBox, setDefaultBox]   = useState<string>('');
+  // Caixas próprias (14/12/2026): ligar/desligar e renomear, só para este seller
+  const [ownBoxes, setOwnBoxes]       = useState<SellerOwnBox[]>(OWN_BOXES_DEFAULT);
+  const [ownDirty, setOwnDirty]       = useState(false);
+  const [ownSaving, setOwnSaving]     = useState(false);
   const [origDefaultBox, setOrigDefaultBox] = useState<string>('');
   const [saving, setSaving]           = useState(false);
   // aba "Descontinuados" (13/09/2026) + toggle Desativar/Reativar em lote (14/09/2026)
@@ -222,6 +229,7 @@ export default function SellersPage() {
     setFormTab('basic');
     setExpFile(null);
     setBoxPrices({});
+    setOwnBoxes(OWN_BOXES_DEFAULT); setOwnDirty(false);
     setDefaultBox(''); setOrigDefaultBox('');
     setDiscontinuedList([]);
     setDiscontinuedMode('deactivate');
@@ -236,6 +244,7 @@ export default function SellersPage() {
     setFormTab('basic');
     setExpFile(null);
     setBoxPrices({});
+    setOwnBoxes(OWN_BOXES_DEFAULT); setOwnDirty(false);
     setDefaultBox(s.default_box || ''); setOrigDefaultBox(s.default_box || '');
     setDiscontinuedList([]);
     setDiscontinuedMode('deactivate');
@@ -272,6 +281,12 @@ export default function SellersPage() {
       setBoxPrices(m);
     } catch {
       setBoxPrices({});
+    }
+    try {
+      const res = await cadastrosApi.sellerOwnBoxes(s.id);
+      setOwnBoxes(res.data.boxes);
+    } catch {
+      toast.error('Não foi possível carregar as caixas próprias deste seller');
     }
     try {
       const res = await cadastrosApi.discontinuedSkus(s.id);
@@ -391,6 +406,30 @@ export default function SellersPage() {
   });
 
 
+  const setOwnBox = (key: string, patch: Partial<SellerOwnBox>) => {
+    setOwnBoxes(prev => prev.map(b => (b.box_key === key ? { ...b, ...patch } : b)));
+    setOwnDirty(true);
+  };
+  const ownBoxText = (k: string) => {
+    const label = ownBoxes.find(b => b.box_key === k)?.label?.trim();
+    return label ? `${k} (${label})` : k;
+  };
+  // Botão próprio: o "Salvar" do cadastro é só do admin, e o gerente também configura caixas.
+  const saveOwnBoxes = async () => {
+    if (!editId) return;
+    setOwnSaving(true);
+    try {
+      const res = await cadastrosApi.saveSellerOwnBoxes(editId, ownBoxes);
+      setOwnBoxes(res.data.boxes);
+      setOwnDirty(false);
+      toast.success('Caixas próprias salvas');
+    } catch (err: any) {
+      toast.error(err?.response?.data?.detail || 'Erro ao salvar as caixas próprias');
+    } finally {
+      setOwnSaving(false);
+    }
+  };
+
   const handleSave = async () => {
     if (!form.name.trim()) { toast.error('Nome é obrigatório'); return; }
     setSaving(true);
@@ -414,6 +453,10 @@ export default function SellersPage() {
             price: (boxPrices[k] ?? '').trim() === '' ? null : Number(boxPrices[k]),
           })),
         });
+      }
+
+      if (savedId && ownDirty) {
+        await cadastrosApi.saveSellerOwnBoxes(savedId, ownBoxes);
       }
 
       // Caixa padrão no Scanner — só chama se mudou (evita log de auditoria à toa)
@@ -851,12 +894,46 @@ export default function SellersPage() {
                     className="w-full border border-line rounded-md px-2 py-1.5 text-sm bg-surface-2 text-t1"
                   >
                     <option value="">Nenhuma (operador escolhe)</option>
-                    {CANONICAL_BOXES.map(k => <option key={k} value={k}>{k}</option>)}
+                    {CANONICAL_BOXES.map(k => <option key={k} value={k}>{ownBoxText(k)}</option>)}
                   </select>
                   <p className="text-xs text-t4">
                     Ao abrir uma NF de saída deste seller sem caixa, o Scanner já marca esta caixa
                     como se o operador tivesse clicado. Ele ainda pode trocar. Vale só para NFs abertas depois de salvar.
                   </p>
+                </div>
+                <div className="border border-line-soft rounded-lg p-3 space-y-2">
+                  <div className="text-xs font-semibold text-t2">Caixas próprias do seller</div>
+                  <p className="text-xs text-t4">
+                    Só as ligadas aparecem na bipagem deste seller. O nome vale na bipagem e no Portal dele;
+                    em branco, usa o padrão. As caixas da Kiwkiw (1 a 11 e Saco de Embarque) não mudam.
+                  </p>
+                  {ownBoxes.map(b => (
+                    <div key={b.box_key} className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                      <label className="flex items-center gap-2 w-52 text-sm text-t2 cursor-pointer">
+                        <input
+                          type="checkbox" checked={b.enabled}
+                          onChange={e => setOwnBox(b.box_key, { enabled: e.target.checked })}
+                          className="w-4 h-4 accent-violet-500"
+                        />
+                        <span className={b.enabled ? '' : 'text-t5 line-through'}>{b.box_key}</span>
+                      </label>
+                      <input
+                        type="text" maxLength={40} placeholder="Nome para este seller (opcional)"
+                        aria-label={`Nome da caixa ${b.box_key} para este seller`}
+                        value={b.label ?? ''}
+                        onChange={e => setOwnBox(b.box_key, { label: e.target.value })}
+                        className="flex-1 min-w-[160px] border border-line rounded-md px-2 py-1 text-sm bg-surface-2 text-t1"
+                      />
+                    </div>
+                  ))}
+                  {editId && (
+                    <div className="flex justify-end">
+                      <button
+                        type="button" onClick={saveOwnBoxes} disabled={!ownDirty || ownSaving}
+                        className="px-3 py-1.5 text-xs font-bold rounded-lg bg-violet-600 hover:bg-violet-500 text-white disabled:opacity-40"
+                      >{ownSaving ? 'Salvando...' : 'Salvar caixas próprias'}</button>
+                    </div>
+                  )}
                 </div>
                 <p className="text-xs text-t4">
                   Preço adicional por caixa deste seller. Em branco = usa o valor da
@@ -868,7 +945,7 @@ export default function SellersPage() {
                   </div>
                   {CANONICAL_BOXES.map(k => (
                     <div key={k} className="grid grid-cols-[1fr_120px_90px] gap-2 px-3 py-1.5 items-center border-t border-line-soft">
-                      <span className="text-sm text-t2">{k}</span>
+                      <span className="text-sm text-t2">{ownBoxText(k)}</span>
                       <input
                         type="number" step="0.01" min="0" placeholder="global"
                         value={boxPrices[k] ?? ''}

@@ -818,6 +818,16 @@ class BillingSellerBoxPricesIn(BaseModel):
     prices: List[BillingBoxPriceItem]
 
 
+class SellerOwnBoxItem(BaseModel):
+    box_key: str
+    enabled: bool = True
+    label: Optional[str] = None
+
+
+class SellerOwnBoxesIn(BaseModel):
+    boxes: List[SellerOwnBoxItem]
+
+
 class BillingAdjustmentIn(BaseModel):
     descricao: str = ""
     obs: str = ""
@@ -853,6 +863,7 @@ class ClientSupplyRuleIn(BaseModel):
 class ClientSupplyRuleOut(ClientSupplyRuleIn):
     id: int
     source_supply_name: Optional[str] = None
+    box_label: Optional[str] = None          # nome da caixa para este seller (exibição)
 
     class Config:
         from_attributes = True
@@ -891,6 +902,7 @@ class ClientSupplyOut(BaseModel):
     count_from_date: date
     locked: bool
     box_key: Optional[str] = None
+    box_disabled: bool = False        # caixa própria desligada: números vêm zerados
     entries: List[ClientSupplyEntryOut] = []
     rules: List[ClientSupplyRuleOut] = []
     total_entradas: int

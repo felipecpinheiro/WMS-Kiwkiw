@@ -26,7 +26,7 @@ from ..services.stock_manager import (
     remove_discontinued_sku, preview_reactivate_skus, confirm_reactivate_skus,
 )
 from ..services.excel_utils import ensure_xlsx_bytes
-from ..services import billing_calc
+from ..services import billing_calc, seller_boxes
 from .. import models, schemas
 
 router = APIRouter(prefix="/cadastros", tags=["Cadastros"])
@@ -1783,6 +1783,60 @@ def set_seller_default_box(
     ))
     db.commit()
     return {"seller_id": seller_id, "default_box": seller.default_box}
+
+
+def _own_boxes_seller(db: Session, seller_id: int, user_seller_ids) -> models.Seller:
+    seller = db.query(models.Seller).filter(models.Seller.id == seller_id).first()
+    if not seller:
+        raise HTTPException(status_code=404, detail="Seller não encontrado")
+    if user_seller_ids is not None and seller_id not in user_seller_ids:
+        raise HTTPException(status_code=403, detail="Sem acesso a este seller")
+    return seller
+
+
+@router.get("/sellers/{seller_id}/own-boxes")
+def get_seller_own_boxes(
+    seller_id: int,
+    current_user: models.User = Depends(require_manager_or_above),
+    user_seller_ids: Optional[List[int]] = Depends(get_user_seller_ids),
+    db: Session = Depends(get_db),
+):
+    """Caixas próprias do seller: ligada/desligada e apelido (14/12/2026)."""
+    _own_boxes_seller(db, seller_id, user_seller_ids)
+    return {"boxes": seller_boxes.own_boxes(db, seller_id)}
+
+
+@router.put("/sellers/{seller_id}/own-boxes")
+def put_seller_own_boxes(
+    seller_id: int,
+    body: schemas.SellerOwnBoxesIn,
+    current_user: models.User = Depends(require_manager_or_above),
+    user_seller_ids: Optional[List[int]] = Depends(get_user_seller_ids),
+    db: Session = Depends(get_db),
+):
+    """Só caixas próprias: as da Kiwkiw não podem ser desligadas nem renomeadas."""
+    _own_boxes_seller(db, seller_id, user_seller_ids)
+    items, seen = [], set()
+    for b in body.boxes:
+        if b.box_key not in billing_calc.PROPRIO_BOXES:
+            raise HTTPException(status_code=400, detail=f"Só caixas próprias podem ser configuradas: {b.box_key}")
+        if b.box_key in seen:
+            raise HTTPException(status_code=400, detail=f"Caixa repetida: {b.box_key}")
+        seen.add(b.box_key)
+        label = " ".join((b.label or "").split()) or None
+        if label == b.box_key:
+            label = None
+        if label and len(label) > seller_boxes.MAX_LABEL:
+            raise HTTPException(status_code=400, detail=f"Nome muito longo (máximo {seller_boxes.MAX_LABEL} caracteres): {label}")
+        items.append({"box_key": b.box_key, "enabled": b.enabled, "label": label})
+    changes = seller_boxes.save_own_boxes(db, seller_id, items)
+    if changes:
+        db.add(models.AuditLog(
+            entity_type="Seller", entity_id=seller_id, action="UPDATE_OWN_BOXES",
+            detail="Caixas próprias — " + "; ".join(changes), user_id=current_user.id,
+        ))
+    db.commit()
+    return {"boxes": seller_boxes.own_boxes(db, seller_id)}
 
 
 @router.put("/sellers/{seller_id}", response_model=schemas.SellerResponse)

@@ -31,7 +31,7 @@ from ..services.stock_manager import (
     is_entrada_order,
 )
 from .. import models, schemas
-from ..services import inbound_flow, order_boxes
+from ..services import inbound_flow, order_boxes, seller_boxes
 
 # Teto de caixas por NF (02/12/2026) — trava de segurança contra clique repetido.
 MAX_BOXES_PER_ORDER = 10
@@ -3931,6 +3931,8 @@ def get_suggested_box(
         "box_used":  order.box_used,       # 1ª caixa (compatível com tela antiga)
         "boxes":     order_boxes.box_keys(order),  # todas, em ordem (02/12/2026)
         "effective": order.box_used or suggested,  # valor a usar
+        # Caixas próprias deste seller: ligadas e apelido (14/12/2026)
+        "own_boxes": seller_boxes.own_boxes(db, order.seller_id),
     }
 
 
@@ -4016,6 +4018,10 @@ def add_order_box(
         raise HTTPException(400, "Informe a caixa.")
     if len(box) > 50:
         raise HTTPException(400, "Nome de caixa muito longo.")
+    # Tela aberta antes de a caixa ser desligada. A caixa padrão e a correção pelo
+    # Faturamento usam o PATCH /box e não passam por aqui, de propósito.
+    if box in seller_boxes.disabled_of(seller_boxes.own_boxes(db, order.seller_id)):
+        raise HTTPException(400, "Caixa desligada para este seller. Atualize a tela (F5).")
     if len(order_boxes.box_keys(order)) >= MAX_BOXES_PER_ORDER:
         raise HTTPException(400, f"Limite de {MAX_BOXES_PER_ORDER} caixas por NF.")
 

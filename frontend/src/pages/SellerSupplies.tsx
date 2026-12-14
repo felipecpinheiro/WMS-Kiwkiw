@@ -277,7 +277,7 @@ function SkuPicker({ sellerId, value, onPick }: { sellerId: number; value: strin
 /** Bloco de regra (tipo + alvo condicional + quantidade) — reaproveitado na criação e no card. */
 function RuleBuilder({
   sellerId, ruleType, setRuleType, ruleSku, setRuleSku, ruleBoxKey, setRuleBoxKey,
-  ruleSourceId, setRuleSourceId, ruleQty, setRuleQty, supplyOptions, compact,
+  ruleSourceId, setRuleSourceId, ruleQty, setRuleQty, supplyOptions, boxSupplies, compact,
 }: {
   sellerId: number;
   ruleType: SupplyRuleType;
@@ -291,6 +291,8 @@ function RuleBuilder({
   ruleQty: string;
   setRuleQty: (v: string) => void;
   supplyOptions: ClientSupply[];
+  /** Todos os insumos: os travados trazem o nome e a situação das caixas próprias. */
+  boxSupplies: ClientSupply[];
   compact?: boolean;
 }) {
   return (
@@ -316,7 +318,10 @@ function RuleBuilder({
           {!compact && <label className="text-[10px] text-t5 uppercase tracking-wide">Caixa</label>}
           <select value={ruleBoxKey} onChange={e => setRuleBoxKey(e.target.value)} className={inputCls} style={inputStyle}>
             <option value="">Selecionar caixa...</option>
-            {CANONICAL_BOXES.map(b => <option key={b} value={b}>{b}</option>)}
+            {CANONICAL_BOXES.map(b => {
+              const own = boxSupplies.find(s => s.locked && s.box_key === b);
+              return own?.box_disabled ? null : <option key={b} value={b}>{own?.name ?? b}</option>;
+            })}
           </select>
         </div>
       )}
@@ -342,7 +347,7 @@ function RuleBuilder({
 
 function RuleRow({ rule, locked, onDelete }: { rule: ClientSupplyRule; locked: boolean; onDelete: () => void }) {
   let alvo = '';
-  if (rule.rule_type === 'BOX_OCCURRENCE') alvo = `caixa "${rule.box_key}"`;
+  if (rule.rule_type === 'BOX_OCCURRENCE') alvo = `caixa "${rule.box_label ?? rule.box_key}"`;
   else if (rule.rule_type === 'SUPPLY_OCCURRENCE') alvo = `insumo "${rule.source_supply_name ?? '—'}"`;
   else if (rule.sku) alvo = `SKU "${rule.sku}"`;
   return (
@@ -362,6 +367,7 @@ function RuleRow({ rule, locked, onDelete }: { rule: ClientSupplyRule; locked: b
  * nenhum).
  */
 function deriveStatus(s: ClientSupply): { label: string; cls: string } {
+  if (s.box_disabled) return { label: 'Desligada', cls: 'bg-surface-2 text-t5' };
   if (s.total_entradas === 0 && s.consumo_estimado === 0) {
     return { label: 'Sem lançamento', cls: 'bg-surface-2 text-t5' };
   }
@@ -474,7 +480,7 @@ function SupplyRow({ supply, sellerId, allSupplies, periodoAtivo }: { supply: Cl
           <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap ${status.cls}`}>{status.label}</span>
         </td>
         <td className="px-3 py-2.5 text-right">
-          <div className="flex items-center gap-1.5 justify-end">
+          {!supply.box_disabled && <div className="flex items-center gap-1.5 justify-end">
             <button
               onClick={() => { setShowBalanceForm(v => !v); setShowEntryForm(false); }}
               title="Ajustar saldo pro que você tem fisicamente agora"
@@ -488,7 +494,7 @@ function SupplyRow({ supply, sellerId, allSupplies, periodoAtivo }: { supply: Cl
             >
               <PackagePlus size={12} /> Lançar
             </button>
-          </div>
+          </div>}
         </td>
       </tr>
 
@@ -599,6 +605,7 @@ function SupplyRow({ supply, sellerId, allSupplies, periodoAtivo }: { supply: Cl
                         ruleSourceId={ruleSourceId} setRuleSourceId={setRuleSourceId}
                         ruleQty={ruleQty} setRuleQty={setRuleQty}
                         supplyOptions={supplyOptions}
+                        boxSupplies={allSupplies}
                         compact
                       />
                       <button
@@ -862,6 +869,7 @@ export default function SellerSuppliesTab({ sellerId }: { sellerId: number }) {
                 ruleSourceId={newRuleSourceId} setRuleSourceId={setNewRuleSourceId}
                 ruleQty={newRuleQty} setRuleQty={setNewRuleQty}
                 supplyOptions={supplies}
+                boxSupplies={supplies}
               />
               <button
                 disabled={!newName.trim() || ruleIncomplete(newRuleType, newRuleSku, newRuleBoxKey, newRuleSourceId)}

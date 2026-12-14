@@ -35,6 +35,9 @@ import { useChartColors } from '../hooks/useChartColors';
 import BottomSheet from '../components/BottomSheet';
 import ThemeToggle from '../components/ThemeToggle';
 import PeriodFilter from '../components/PeriodFilter';
+import StockPeriodFilter, {
+  periodBalanceDate, periodLabel, periodParam, type StockPeriod,
+} from '../components/StockPeriodFilter';
 import ExpiryLoginModal from '../components/ExpiryLoginModal';
 import Logo from '../components/Logo';
 import FulfillmentLoader from '../components/FulfillmentLoader';
@@ -150,8 +153,8 @@ function UnitValueCell({ sku, value, onSaved, compact }: {
   );
 }
 
-const STOCK_LEVELS = ['ALTO', 'MÉDIO', 'BAIXO'];
-const STOCK_FORECASTS = ['Baixo', 'Médio', 'Alto', 'Sem Saídas 60d'];
+// Giro é o critério único de nível (17/09/2026): não usar `level` (quantidade).
+const STOCK_FORECASTS = ['Sem Produto', 'Baixo', 'Médio', 'Alto', 'Sem Saídas 60d'];
 
 // ─── Chip de filtro ───────────────────────────────────────────────────────────
 
@@ -339,7 +342,8 @@ export default function SellerPortalPage() {
   const [dateTo, setDateTo]     = useState(today);
   const [sort, setSort] = useState<SortState>({ col: '', dir: null });
   // Filtros do Estoque (client-side, sobre o payload que já vem completo)
-  const [stkLevels,   setStkLevels]   = useState<string[]>([]);
+  // Período é filtro de SERVIDOR: muda entradas, saídas, saldo e valor total.
+  const [stkPeriod, setStkPeriod] = useState<StockPeriod>({ kind: 'all' });
   const [stkSituacao, setStkSituacao] = useState<'' | 'com' | 'ruptura'>('');
   const [stkPrevisao, setStkPrevisao] = useState<'' | '7' | '15' | '30' | 'sem'>('');
   const [stkForecast, setStkForecast] = useState<string[]>([]);
@@ -388,8 +392,8 @@ export default function SellerPortalPage() {
   );
 
   const { data: stock = [], isFetching: stockFetching, refetch: refetchStock } = useQuery(
-    ['seller-stock', sellerId],
-    () => sellerId ? inventoryApi.stock(sellerId).then(r => r.data) : [],
+    ['seller-stock', sellerId, periodParam(stkPeriod) ?? 'all'],
+    () => sellerId ? inventoryApi.stock(sellerId, periodParam(stkPeriod)).then(r => r.data) : [],
     { enabled: !!sellerId },
   );
 
@@ -486,7 +490,6 @@ export default function SellerPortalPage() {
       if (q &&
         !s.sku.toLowerCase().includes(q) &&
         !(s.product_name ?? '').toLowerCase().includes(q)) return false;
-      if (stkLevels.length && !stkLevels.includes(s.level)) return false;
       const saldo = s.current_stock ?? s.final_stock ?? 0;
       if (stkSituacao === 'com' && saldo <= 0) return false;
       if (stkSituacao === 'ruptura' && saldo > 0) return false;
@@ -513,21 +516,25 @@ export default function SellerPortalPage() {
         : String(av).localeCompare(String(bv), 'pt-BR');
       return sort.dir === 'asc' ? cmp : -cmp;
     });
-  }, [stock, search, sort, stkLevels, stkSituacao, stkPrevisao, stkForecast, stkSemValor]);
+  }, [stock, search, sort, stkSituacao, stkPrevisao, stkForecast, stkSemValor]);
 
   const stockFiltersActive =
-    !!stkLevels.length || !!stkSituacao || !!stkPrevisao || !!stkForecast.length || stkSemValor;
+    !!stkSituacao || !!stkPrevisao || !!stkForecast.length || stkSemValor;
 
-  // Total do estoque em R$ — acompanha filtros e busca (mesmo filteredStock).
+  // Totais do topo: R$, entradas e saídas — acompanha filtros e busca (mesmo filteredStock).
   // SKU sem valor ou com saldo negativo (total_value nulo) fica fora da soma.
   const stockValueSummary = useMemo(() => {
     let cents = 0;
     let semValor = 0;
+    let entradas = 0;
+    let saidas = 0;
     for (const s of filteredStock) {
+      entradas += s.total_in ?? 0;
+      saidas += s.total_out ?? 0;
       if (s.seller_unit_value == null) semValor += 1;
       if (s.total_value != null) cents += Math.round(s.total_value * 100);
     }
-    return { total: cents / 100, semValor };
+    return { total: cents / 100, semValor, entradas, saidas };
   }, [filteredStock]);
   const stockIsFiltered = stockFiltersActive || !!search.trim();
   const stockSortValue =
@@ -635,7 +642,7 @@ export default function SellerPortalPage() {
 
   const completionPct  = dashboard?.completion_rate ?? 0;
   const sellerName     = dashboard?.seller_name ?? user.seller_name ?? 'Seller';
-  const lowStockCount  = (stock as any[]).filter((s: any) => s.level === 'BAIXO').length;
+  const lowStockCount  = (stock as any[]).filter((s: any) => s.forecast_status === 'Baixo').length;
   const ordersCompleted = dashboard?.orders_completed ?? 0;
   const ordersPending   = dashboard?.orders_pending ?? 0;
   const ordersInterrupted = orders.filter((o: any) => o.status === 'interrupted').length;
@@ -697,7 +704,7 @@ export default function SellerPortalPage() {
             { label: 'Pedidos',       value: dashboard?.total_orders ?? 0,  color: 'text-t2' },
             { label: 'Concluídos',    value: ordersCompleted,                color: 'text-ok' },
             { label: 'Em separação',  value: ordersPending,                  color: 'text-violet-400' },
-            { label: 'Estoque Baixo', value: (stock as any[]).filter((s: any) => s.level === 'BAIXO').length, color: 'text-bad' },
+            { label: 'Estoque Baixo', value: (stock as any[]).filter((s: any) => s.forecast_status === 'Baixo').length, color: 'text-bad' },
             // Só informativo: já está dentro de "Concluídos".
             { label: 'Interrompidos', value: ordersInterrupted,              color: 'text-warn' },
           ].map(k => (
@@ -904,7 +911,7 @@ export default function SellerPortalPage() {
           {isMobile && lowStockCount > 0 && (
             <div className="flex items-center gap-2.5 rounded-xl border border-bad/25 px-3.5 py-2.5" style={{ background: 'rgba(226,75,74,0.08)' }}>
               <span className="text-base font-bold text-bad">{lowStockCount}</span>
-              <span className="text-xs text-bad/85 flex-1">SKU{lowStockCount > 1 ? 's' : ''} em nível baixo de estoque</span>
+              <span className="text-xs text-bad/85 flex-1">SKU{lowStockCount > 1 ? 's' : ''} com estoque baixo</span>
             </div>
           )}
 
@@ -916,7 +923,7 @@ export default function SellerPortalPage() {
             <p className="text-sm text-t4 mt-0.5">
               {tab === 'dashboard' ? 'Visão geral da sua operação e do seu estoque' : ''}
               {tab === 'orders'    ? 'Acompanhe o status dos seus pedidos do dia' : ''}
-              {tab === 'stock'     ? 'Posição atual — clique em uma linha para ver o gráfico do SKU' : ''}
+              {tab === 'stock'     ? 'Saldo, entradas e saídas por SKU — clique em uma linha para ver o gráfico do SKU' : ''}
               {tab === 'movements' ? 'Histórico de entradas e saídas de estoque' : ''}
               {tab === 'unscanned' ? 'Produtos sem código de barras ou sem leitura, marcados pela operação' : ''}
               {tab === 'finance'   ? 'Suas faturas mensais na Kiwkiw' : ''}
@@ -1102,7 +1109,10 @@ export default function SellerPortalPage() {
                     onClick={async () => {
                       setExportingStock(true);
                       try {
-                        await inventoryApi.exportStockXlsx(sellerId);
+                        await inventoryApi.exportStockXlsx(sellerId, {
+                          periods: periodParam(stkPeriod),
+                          skus: filteredStock.map((s: any) => s.sku),
+                        });
                         toast.success('Download concluído');
                       } catch {
                         toast.error('Falha ao gerar o Excel. Tente novamente.');
@@ -1127,7 +1137,16 @@ export default function SellerPortalPage() {
                 )}
               </div>
 
-              {/* Total do estoque em R$ (acompanha filtros e busca) */}
+              <StockPeriodFilter value={stkPeriod} onChange={setStkPeriod} />
+              {stkPeriod.kind !== 'all' && (
+                <p className="text-xs text-t3 px-1">
+                  Entradas e Saídas de <b className="text-t1">{periodLabel(stkPeriod)}</b>.
+                  {' '}Saldo e Valor Total de {periodBalanceDate(stkPeriod) === 'hoje' ? 'hoje' : `${periodBalanceDate(stkPeriod)}, com o Valor Un atual`}.
+                  {' '}Previsão e Status são sempre de hoje.
+                </p>
+              )}
+
+              {/* Totais do topo (acompanham período, filtros e busca) */}
               <div className="flex items-baseline gap-x-3 gap-y-1 flex-wrap bg-surface/60 border border-line-soft rounded-xl px-3.5 py-2.5">
                 <span className="text-[11px] font-semibold text-t4 uppercase tracking-wide">
                   Valor total do estoque{stockIsFiltered ? ' (filtrado)' : ''}
@@ -1135,6 +1154,10 @@ export default function SellerPortalPage() {
                 <span className="text-lg font-bold text-t1 tabular-nums">{fmtBRL(stockValueSummary.total)}</span>
                 <span className="text-xs text-t4">
                   · {stockValueSummary.semValor} SKU{stockValueSummary.semValor === 1 ? '' : 's'} sem valor
+                </span>
+                <span className="flex items-baseline gap-3 sm:ml-auto text-xs text-t4">
+                  <span>Entradas <b className="text-base font-bold text-ok tabular-nums">+{stockValueSummary.entradas.toLocaleString('pt-BR')}</b></span>
+                  <span>Saídas <b className="text-base font-bold text-bad tabular-nums">-{stockValueSummary.saidas.toLocaleString('pt-BR')}</b></span>
                 </span>
               </div>
 
@@ -1155,11 +1178,7 @@ export default function SellerPortalPage() {
                   </select>
                 </div>
                 <div className="flex items-center gap-1.5 flex-wrap">
-                  <span className="text-[11px] font-semibold text-t4 uppercase tracking-wide mr-0.5">Nível</span>
-                  {STOCK_LEVELS.map(lv => (
-                    <Chip key={lv} active={stkLevels.includes(lv)} onClick={() => setStkLevels(a => toggleIn(a, lv))}>{lv}</Chip>
-                  ))}
-                  <span className="w-px h-4 bg-line mx-1" />
+                  <span className="text-[11px] font-semibold text-t4 uppercase tracking-wide mr-0.5">Saldo</span>
                   <Chip active={stkSituacao === 'com'}     onClick={() => setStkSituacao(v => v === 'com' ? '' : 'com')}>Com saldo</Chip>
                   <Chip active={stkSituacao === 'ruptura'} onClick={() => setStkSituacao(v => v === 'ruptura' ? '' : 'ruptura')}>Em ruptura</Chip>
                 </div>
@@ -1177,7 +1196,7 @@ export default function SellerPortalPage() {
                   <Chip active={stkSemValor} onClick={() => setStkSemValor(v => !v)}>Sem valor cadastrado</Chip>
                   {stockFiltersActive && (
                     <button
-                      onClick={() => { setStkLevels([]); setStkSituacao(''); setStkPrevisao(''); setStkForecast([]); setStkSemValor(false); }}
+                      onClick={() => { setStkSituacao(''); setStkPrevisao(''); setStkForecast([]); setStkSemValor(false); }}
                       className="text-[11px] text-t4 hover:text-bad underline ml-1"
                     >
                       Limpar filtros
@@ -1193,8 +1212,9 @@ export default function SellerPortalPage() {
                     const fs       = s.forecast_status ?? '';
                     const noStock  = stockVal <= 0;
                     const stripe =
-                      s.level === 'ALTO'  ? '#7B63E8' :
-                      s.level === 'MÉDIO' ? '#F0C87E' : '#E24B4A';
+                      fs === 'Alto'  ? 'rgb(var(--ok))' :
+                      fs === 'Médio' ? 'rgb(var(--warn))' :
+                      fs === 'Baixo' || fs === 'Sem Produto' ? 'rgb(var(--bad))' : 'rgb(var(--t5))';
                     const forecastCls =
                       fs === 'Sem Produto'            ? 'bg-bad-soft text-bad font-bold' :
                       fs === 'Sem Dados Suficientes'  ? 'bg-line-strong/50 text-t4' :
@@ -1217,7 +1237,7 @@ export default function SellerPortalPage() {
                           <div className="flex items-center gap-3 mt-1.5 flex-wrap">
                             <span className="text-[11px] text-t4">entradas <b className="text-ok font-medium">+{s.total_in ?? s.entries ?? 0}</b></span>
                             <span className="text-[11px] text-t4">saídas <b className="text-bad font-medium">-{s.total_out ?? s.exits ?? 0}</b></span>
-                            <span className={`text-[10px] px-2 py-0.5 rounded-full ${forecastCls}`}>{fs || s.level || '—'}</span>
+                            <span className={`text-[10px] px-2 py-0.5 rounded-full ${forecastCls}`}>{fs || '—'}</span>
                           </div>
                           {s.days_remaining != null && (
                             <p className="text-[11px] text-t3 mt-1">previsão: {s.days_remaining} dia{s.days_remaining === 1 ? '' : 's'}</p>
@@ -1264,10 +1284,6 @@ export default function SellerPortalPage() {
                       const noStock  = stockVal <= 0;
                       const isLow    = fs === 'Baixo';
                       const rowBg    = noStock ? 'bg-bad-soft' : isLow ? 'bg-warn-soft' : '';
-                      const levelCls =
-                        s.level === 'ALTO'  ? 'bg-violet-900/40 text-violet-300' :
-                        s.level === 'MÉDIO' ? 'bg-warn-soft text-warn' :
-                                              'bg-bad-soft text-bad';
                       const forecastCls =
                         fs === 'Sem Produto'            ? 'bg-bad-soft text-bad font-bold' :
                         fs === 'Sem Dados Suficientes'  ? 'bg-line-strong/50 text-t4' :
@@ -1299,7 +1315,7 @@ export default function SellerPortalPage() {
                           </td>
                           <td className="py-2.5 px-3 text-center align-middle">
                             <span className={`inline-flex px-2 py-0.5 rounded-full text-xs ${forecastCls}`}>
-                              {fs || s.level || '—'}
+                              {fs || '—'}
                             </span>
                           </td>
                           <td className="py-2 px-3 align-middle">

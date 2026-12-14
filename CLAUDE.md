@@ -24,6 +24,29 @@ Este projeto está em fase de testes ativos com pessoas reais. Qualquer mudança
 
 ---
 
+## Mudanças Recentes — 14/12/2026 (2ª) — Período em Meu Estoque (Portal do Seller)
+
+Sem tabela, coluna ou migração. A tela interna de Estoque não mudou.
+
+| Ponto | Regra |
+|---|---|
+| Período | Um mês, vários meses (mesmo separados) ou De/Até; abre em "Todo o período". `StockPeriodFilter.tsx`, com rascunho até "Aplicar" |
+| Servidor | `GET /inventory/stock/{id}?periods=AAAA-MM-DD:AAAA-MM-DD,...`. Sobrepostos são unidos. Sem o parâmetro, resposta igual à de antes |
+| Entradas / Saídas | Somam só o período, por `movement_date`. SKU sem movimento aparece com zero. Estorno conta como entrada |
+| Saldo | Estoque no **último dia** do período = saldo de hoje − (entradas − saídas posteriores), em `get_stock_period_totals`. Não somar desde o início: o estoque inicial não é movimentação |
+| Valor Total | Saldo do período × Valor Un **atual** |
+| Previsão e Status | Sempre de **hoje** |
+| Topo | Total de Entradas e Saídas dos SKUs filtrados |
+| Excel | `POST .../export/xlsx` com período e SKUs na ordem da tela. Com período, sem "Estoque Inicial". O `GET` (tela interna) não mudou |
+| Nível | Filtro por quantidade **removido**; contador "Estoque Baixo" e faixa do celular usam `forecast_status`. Status ganhou "Sem Produto" |
+
+**Armadilha:** com período, `current_stock` da resposta é o saldo do período; o de hoje vem em `stock_today`.
+
+**Testes:** 36 verificações em SQLite e PostgreSQL descartáveis; 5.773 SKUs da cópia local batendo com soma independente;
+`tsc` ok; tela conferida (claro e escuro, tamanho de celular). **Não testado:** celular físico.
+
+---
+
 ## Mudanças Recentes — 14/12/2026 — Caixas próprias por seller (ligar, desligar e renomear)
 
 Só as 6 de `PROPRIO_BOXES` (PP, P, M, G, GG, Próprio Saco). **As da Kiwkiw (1 a 11 e Saco de Embarque) não podem ser

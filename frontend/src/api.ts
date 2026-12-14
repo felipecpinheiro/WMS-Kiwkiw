@@ -45,8 +45,10 @@ api.interceptors.response.use(
 // ============================================================
 
 /** Download autenticado via Axios (envia Bearer token). Fallback para window.open caso falhe. */
-async function downloadAuthenticatedFile(url: string, fallbackFilename: string): Promise<void> {
-  const response = await api.get(url, { responseType: 'blob', timeout: 60000 });
+/** Com `body`, baixa por POST (filtros grandes demais para a URL). */
+async function downloadAuthenticatedFile(url: string, fallbackFilename: string, body?: unknown): Promise<void> {
+  const config = { responseType: 'blob' as const, timeout: 60000 };
+  const response = body === undefined ? await api.get(url, config) : await api.post(url, body, config);
   const disposition: string = response.headers['content-disposition'] ?? '';
   const match = disposition.match(/filename="?([^"]+)"?/);
   const filename = match ? match[1] : fallbackFilename;
@@ -844,8 +846,9 @@ export const scanningApi = {
 // ============================================================
 
 export const inventoryApi = {
-  stock: (sellerId: number) =>
-    api.get<StockPosition[]>(`/inventory/stock/${sellerId}`),
+  /** `periods`: 'AAAA-MM-DD:AAAA-MM-DD,...' — entradas, saídas e saldo só desse período. */
+  stock: (sellerId: number, periods?: string) =>
+    api.get<StockPosition[]>(`/inventory/stock/${sellerId}`, { params: { periods } }),
   movements: (sellerId: number, dateFrom?: string, dateTo?: string) =>
     api.get(`/inventory/movements/${sellerId}`, { params: { date_from: dateFrom, date_to: dateTo } }),
   manualMovement: (data: Record<string, any>) =>
@@ -860,10 +863,12 @@ export const inventoryApi = {
       `/inventory/stock/${sellerId}/export/csv`,
       `estoque_${sellerId}.csv`,
     ),
-  exportStockXlsx: (sellerId: number) =>
+  /** `view`: período e SKUs da tela, na ordem dela. Sem ele, sai o estoque completo. */
+  exportStockXlsx: (sellerId: number, view?: { periods?: string; skus: string[] }) =>
     downloadAuthenticatedFile(
       `/inventory/stock/${sellerId}/export/xlsx`,
       `estoque_${sellerId}.xlsx`,
+      view,
     ),
   exportMovementsCsv: (sellerId: number, dateFrom?: string, dateTo?: string) => {
     const params = new URLSearchParams();

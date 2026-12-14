@@ -1534,6 +1534,56 @@ def get_stock_report(seller_id: int, db: Session) -> List[Dict]:
     return result
 
 
+def get_stock_period_totals(
+    seller_id: int, periods: List[Tuple[date, date]], db: Session,
+) -> Dict[str, Dict[str, int]]:
+    """
+    Entradas e saídas por SKU somadas SÓ nos períodos pedidos, mais o `net_after`
+    (entradas - saídas lançadas DEPOIS do último dia). Uma consulta agrupada.
+
+    Saldo no fim do período = saldo de hoje - net_after. Parte do saldo atual (e
+    não da soma desde o início) para incluir o estoque inicial, que não é
+    movimentação, e bater sempre com a tela sem filtro.
+
+    `periods`: intervalos (de, até) inclusivos, ordenados e sem sobreposição.
+    """
+    # CAST: movement_type é ENUM nativo no PostgreSQL (ver get_stock_report).
+    mt = "UPPER(CAST(movement_type AS VARCHAR))"
+    is_in = f"{mt} IN ('IN','E','ENTRADA')"
+    is_out = f"{mt} IN ('OUT','S','SAIDA','SAÍDA')"
+    in_period = " OR ".join(
+        f"(movement_date >= :f{i} AND movement_date <= :t{i})" for i in range(len(periods))
+    )
+    params: Dict[str, object] = {
+        "sid": seller_id, "start": str(periods[0][0]), "last": str(periods[-1][1]),
+    }
+    for i, (d_from, d_to) in enumerate(periods):
+        params[f"f{i}"] = str(d_from)
+        params[f"t{i}"] = str(d_to)
+    rows = db.execute(
+        text(f"""
+            SELECT sku,
+              SUM(CASE WHEN ({in_period}) AND {is_in}  THEN quantity ELSE 0 END) AS qty_in,
+              SUM(CASE WHEN ({in_period}) AND {is_out} THEN quantity ELSE 0 END) AS qty_out,
+              SUM(CASE WHEN movement_date > :last AND {is_in}  THEN quantity
+                       WHEN movement_date > :last AND {is_out} THEN -quantity
+                       ELSE 0 END) AS net_after
+            FROM stock_movements
+            WHERE seller_id = :sid AND movement_date >= :start
+            GROUP BY sku
+        """),
+        params,
+    ).fetchall()
+    return {
+        r.sku: {
+            "total_in": int(r.qty_in or 0),
+            "total_out": int(r.qty_out or 0),
+            "net_after": int(r.net_after or 0),
+        }
+        for r in rows
+    }
+
+
 def get_sku_history(seller_id: int, sku: str, db: Session, days: int = 90) -> dict:
     """
     Retorna histórico de movimentações de um SKU para popup de análise no frontend.

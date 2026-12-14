@@ -14,6 +14,7 @@ from typing import Optional, List
 
 from fastapi import APIRouter, Depends, HTTPException, Query, File, UploadFile, Form
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 from sqlalchemy import func, text
 
@@ -23,7 +24,7 @@ from ..timezone_utils import now_brasilia, today_brasilia
 from .. import models
 from ..services.stock_manager import (
     get_stock_report, update_stock_position, get_sku_history, calculate_stock_level,
-    compute_forecast_status,
+    compute_forecast_status, get_stock_period_totals,
 )
 
 import os as _os
@@ -71,15 +72,53 @@ def verify_passphrase(
 # POSIÇÃO DE ESTOQUE
 # ─────────────────────────────────────────────────────────
 
+def _parse_periods(raw: Optional[str]) -> list:
+    """
+    "2026-09-01:2026-09-30,2026-11-01:2026-11-30" -> [(date, date), ...] ordenado,
+    com intervalos sobrepostos ou colados unidos (nada é somado duas vezes).
+    Vazio = sem período (histórico inteiro).
+    """
+    if not raw or not raw.strip():
+        return []
+    parsed = []
+    for part in raw.split(","):
+        try:
+            d_from, d_to = (
+                datetime.strptime(x.strip(), "%Y-%m-%d").date() for x in part.split(":")
+            )
+        except ValueError:
+            raise HTTPException(400, "Período inválido.")
+        if d_from > d_to:
+            raise HTTPException(400, "A data inicial precisa ser anterior à final.")
+        parsed.append((d_from, d_to))
+    if len(parsed) > 120:
+        raise HTTPException(400, "Períodos demais. Escolha no máximo 120 meses.")
+    parsed.sort()
+    merged = [parsed[0]]
+    for d_from, d_to in parsed[1:]:
+        last_from, last_to = merged[-1]
+        if (d_from - last_to).days <= 1:
+            merged[-1] = (last_from, max(last_to, d_to))
+        else:
+            merged.append((d_from, d_to))
+    return merged
+
+
 @router.get("/stock/{seller_id}")
 def get_stock(
     seller_id: int,
+    periods: Optional[str] = Query(None, description="AAAA-MM-DD:AAAA-MM-DD, separados por vírgula"),
     current_user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """
     Retorna posição de estoque de um seller.
     Sellers só acessam o próprio estoque.
+
+    Com `periods` (14/12/2026), total_in/total_out somam só o período,
+    current_stock é o saldo no último dia dele e total_value acompanha esse
+    saldo. Previsão, giro e status continuam sendo os de HOJE. O saldo atual vai
+    em `stock_today`.
     """
     user_role = (
         current_user.role.value
@@ -89,7 +128,9 @@ def get_stock(
     if user_role == "client" and current_user.seller_id != seller_id:
         raise HTTPException(status_code=403, detail="Acesso negado")
 
+    period_list = _parse_periods(periods)
     stock_positions = get_stock_report(seller_id, db)
+    period_totals = get_stock_period_totals(seller_id, period_list, db) if period_list else {}
 
     # ── Pré-carrega catálogo de produtos cadastrados para este seller ─────────
     # Fonte de verdade para product_name: tabela products (não o campo armazenado
@@ -150,6 +191,17 @@ def get_stock(
         forecast_status, days_remaining = compute_forecast_status(current, avg_daily)
         pos_dict["forecast_status"] = forecast_status
         pos_dict["days_remaining"]  = days_remaining
+
+        # ── Período escolhido (depois da previsão, que é sempre a de hoje) ────
+        if period_list:
+            tot = period_totals.get(sku, {})
+            pos_dict["stock_today"]   = current
+            pos_dict["total_in"]      = tot.get("total_in", 0)
+            pos_dict["total_out"]     = tot.get("total_out", 0)
+            pos_dict["current_stock"] = current - tot.get("net_after", 0)
+            pos_dict["total_value"]   = _value_cols(
+                pos_dict.get("seller_unit_value"), pos_dict["current_stock"],
+            )[1]
 
         result.append(pos_dict)
 
@@ -973,6 +1025,23 @@ def export_stock_csv(
     )
 
 
+class StockExportRequest(BaseModel):
+    """O que está na tela do Portal: período e SKUs já filtrados e ordenados."""
+    periods: Optional[str] = None
+    skus: Optional[List[str]] = None
+
+
+@router.post("/stock/{seller_id}/export/xlsx")
+def export_stock_xlsx_filtered(
+    seller_id: int,
+    body: StockExportRequest,
+    current_user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Excel com o período, os filtros e a ordem da tela. POST por causa da lista de SKUs."""
+    return _stock_xlsx_response(seller_id, current_user, db, body.periods, body.skus)
+
+
 @router.get("/stock/{seller_id}/export/xlsx")
 def export_stock_xlsx(
     seller_id: int,
@@ -982,6 +1051,13 @@ def export_stock_xlsx(
     """
     Exporta posição de estoque em Excel (.xlsx) para download.
     """
+    return _stock_xlsx_response(seller_id, current_user, db)
+
+
+def _stock_xlsx_response(
+    seller_id: int, current_user: models.User, db: Session,
+    periods: Optional[str] = None, skus: Optional[List[str]] = None,
+):
     user_role = (
         current_user.role.value
         if hasattr(current_user.role, "value")
@@ -1011,6 +1087,12 @@ def export_stock_xlsx(
     }
     if _discontinued:
         positions = [p for p in positions if p.sku not in _discontinued]
+    if skus is not None:
+        by_sku = {p.sku: p for p in positions}
+        positions = [by_sku[k] for k in dict.fromkeys(skus) if k in by_sku]
+
+    period_list = _parse_periods(periods)
+    period_totals = get_stock_period_totals(seller_id, period_list, db) if period_list else {}
 
     seller = db.query(models.Seller).filter(models.Seller.id == seller_id).first()
     seller_name = seller.name if seller else str(seller_id)
@@ -1037,17 +1119,29 @@ def export_stock_xlsx(
 
     value_map = _seller_value_map(seller_id, db)
 
-    ws.merge_cells("A1:H1")
+    # Com período não há "Estoque Inicial": com meses separados a conta
+    # inicial + entradas - saídas não fecharia no saldo.
+    if period_list:
+        headers    = ["SKU", "Nome do Produto", "Entrada", "Saída", "Saldo no fim do período",
+                      "Valor Un", "Valor Total"]
+        col_widths = [16, 40, 12, 12, 16, 14, 16]
+        scope = "Período: " + ", ".join(
+            f"{a.strftime('%d/%m/%Y')} a {b.strftime('%d/%m/%Y')}" for a, b in period_list
+        )
+    else:
+        headers    = ["SKU", "Nome do Produto", "Estoque Inicial", "Entrada", "Saída", "Estoque Final",
+                      "Valor Un", "Valor Total"]
+        col_widths = [16, 40, 14, 12, 12, 14, 14, 16]
+        scope = today_brasilia().strftime("%d/%m/%Y")
+
+    ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=len(headers))
     title_cell = ws["A1"]
-    title_cell.value = f"Posição de Estoque  |  {seller_name}  |  {today_brasilia().strftime('%d/%m/%Y')}"
+    title_cell.value = f"Posição de Estoque  |  {seller_name}  |  {scope}"
     title_cell.font  = Font(name="Calibri", bold=True, color=WHITE, size=12)
     title_cell.fill  = PatternFill("solid", fgColor=DARK)
     title_cell.alignment = Alignment(horizontal="center", vertical="center")
     ws.row_dimensions[1].height = 22
 
-    headers    = ["SKU", "Nome do Produto", "Estoque Inicial", "Entrada", "Saída", "Estoque Final",
-                  "Valor Un", "Valor Total"]
-    col_widths = [16, 40, 14, 12, 12, 14, 14, 16]
     for col, (h, w) in enumerate(zip(headers, col_widths), 1):
         cell = ws.cell(row=2, column=col, value=h)
         cell.font      = header_font
@@ -1060,8 +1154,15 @@ def export_stock_xlsx(
     row_num = 3
     for p in positions:
         fill = PatternFill("solid", fgColor=LIGHT) if row_num % 2 == 0 else PatternFill("solid", fgColor=WHITE)
-        v_un, v_tot = _value_cols(value_map.get(p.sku), p.current_stock)
-        row = [p.sku, p.product_name or "", p.initial_stock, p.total_in, p.total_out, p.current_stock,
+        if period_list:
+            tot = period_totals.get(p.sku, {})
+            balance = (p.current_stock or 0) - tot.get("net_after", 0)
+            qty_cols = [tot.get("total_in", 0), tot.get("total_out", 0), balance]
+        else:
+            balance = p.current_stock
+            qty_cols = [p.initial_stock, p.total_in, p.total_out, balance]
+        v_un, v_tot = _value_cols(value_map.get(p.sku), balance)
+        row = [p.sku, p.product_name or "", *qty_cols,
                v_un if v_un is not None else "—", v_tot if v_tot is not None else "—"]
         for col, val in enumerate(row, 1):
             cell = ws.cell(row=row_num, column=col, value=val)
@@ -1069,7 +1170,7 @@ def export_stock_xlsx(
             cell.border    = thin_border
             cell.fill      = fill
             cell.alignment = Alignment(horizontal="center" if col != 2 else "left", vertical="center")
-            if col in (7, 8) and isinstance(val, float):
+            if col > len(headers) - 2 and isinstance(val, float):
                 cell.number_format = '"R$" #,##0.00'
         row_num += 1
 

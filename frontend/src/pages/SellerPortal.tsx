@@ -1038,7 +1038,7 @@ export default function SellerPortalPage() {
                 <table className="w-full">
                   <thead>
                     <tr className="bg-surface-2 border-b border-line-soft">
-                      {['NF', 'Cliente Final', 'Transportadora', 'Data Upload', 'Status', 'Motivo'].map(h => (
+                      {['NF', 'Cliente Final', 'Transportadora', 'Data da Integração', 'Status', 'Motivo'].map(h => (
                         <th key={h} className="text-left text-[11px] font-semibold text-t3 uppercase tracking-wide py-2.5 px-3">{h}</th>
                       ))}
                     </tr>

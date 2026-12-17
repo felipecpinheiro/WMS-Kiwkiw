@@ -261,6 +261,11 @@ const NF_SITUATION: Record<string, { label: string; icon: string; cls: string }>
 
 // ── Session Card ──────────────────────────────────────────────────────────────
 
+const NF_MATCH_LABEL: Record<string, string> = {
+  open: 'Em aberto', scanning: 'Em bipagem', paused: 'Pausada', held: 'Retida',
+  completed: 'Concluída', interrupted: 'Interrompida', cancelled: 'Cancelada', inactive: 'Inativa',
+};
+
 function HandlingCard({
   card,
   onClick,
@@ -429,6 +434,18 @@ function HandlingCard({
           <p className="text-[9px] text-t4">Pendente</p>
         </div>
       </div>
+
+      {!!card.nf_matches?.length && (
+        <div className="mb-3 space-y-1">
+          {card.nf_matches.map(m => (
+            <div key={m.order_id}
+              className="flex items-center justify-between gap-2 px-2 py-1 rounded-md border border-warn/60 bg-warn/10 text-[12px]">
+              <span className="font-mono font-bold text-t1">NF {m.nf_number}</span>
+              <span className="text-t2">{NF_MATCH_LABEL[m.situation] ?? m.situation}</span>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* NFs do card — só entrada (04/12/2026). Só para ver: o clique segue
           abrindo a bipagem do card. */}
@@ -717,7 +734,10 @@ export default function HandlingPage() {
   const [filters, setFilters] = useState<Filters>(() => loadFilters(filtersKey));
   const setFilter = (patch: Partial<Filters>) => setFilters(prev => ({ ...prev, ...patch }));
   useEffect(() => {
-    try { sessionStorage.setItem(filtersKey, JSON.stringify(filters)); } catch { /* ignore */ }
+    try { sessionStorage.setItem(filtersKey, JSON.stringify(
+      // Busca por NF não é guardada (some ao sair da tela).
+      /^\d{3,}$/.test(filters.search.replace(/\s/g, '')) ? { ...filters, search: '' } : filters,
+    )); } catch { /* ignore */ }
   }, [filters, filtersKey]);
 
   const { period, search, sort, fileType: fileTypeView } = filters;
@@ -768,6 +788,27 @@ export default function HandlingPage() {
 
   // O backend já filtra os cards pelos sellers vinculados ao usuário (operador/gerente).
   // Aqui só precisamos buscar e aplicar o filtro visual de seller.
+  // Busca por NF (17/12/2026): só dígitos, 3 ou mais (ou a chave de 44).
+  // Vai ao servidor com atraso; a busca por seller continua na tela.
+  const searchDigits = search.replace(/\s/g, '');
+  const nfMode = /^\d{3,}$/.test(searchDigits);
+  const [nfTerm, setNfTerm] = useState('');
+  useEffect(() => {
+    const t = window.setTimeout(() => setNfTerm(nfMode ? searchDigits : ''), 400);
+    return () => window.clearTimeout(t);
+  }, [nfMode, searchDigits]);
+  const { data: nfCards, isFetching: nfFetching } = useQuery<SessionCard[]>(
+    ['session-cards-nf', nfTerm, dateFrom, dateTo, pendingFrom, activeUnitId],
+    () => scanningApi.sessionCards({
+      date_from: dateFrom || undefined,
+      date_to: dateTo || undefined,
+      pending_from: pendingFrom,
+      unit_id: activeUnitId,
+      nf: nfTerm,
+    }).then(r => r.data),
+    { enabled: !!nfTerm, refetchInterval: 30000 }
+  );
+
   const { data: serverCards, isLoading, refetch } = useQuery<SessionCard[]>(
     ['session-cards', dateFrom, dateTo, pendingFrom, activeUnitId],
     () => scanningApi.sessionCards({
@@ -803,8 +844,11 @@ export default function HandlingPage() {
     const term = normalize(search);
     const pend = (c: SessionCard) => c.total_orders - c.completed_orders;
     const when = (c: SessionCard) => c.created_at || c.session_date;
-    return byFileType
-      .filter(c => !term || normalize(c.seller_name || '').includes(term))
+    const base = nfMode
+      ? (nfTerm === searchDigits ? (nfCards ?? []) : [])
+          .filter(c => !c.orphan && (c.file_type || 'saida') === fileTypeView)
+      : byFileType.filter(c => !term || normalize(c.seller_name || '').includes(term));
+    return base
       .sort((a, b) => {
         if (!!a.carried_over !== !!b.carried_over) return a.carried_over ? -1 : 1;
         if (sort === 'pendentes' && pend(a) !== pend(b)) return pend(b) - pend(a);
@@ -815,7 +859,14 @@ export default function HandlingPage() {
         return when(a).localeCompare(when(b))
           || a.seller_name.localeCompare(b.seller_name, 'pt-BR');
       });
-  }, [byFileType, search, sort]);
+  }, [byFileType, search, sort, nfMode, nfTerm, searchDigits, nfCards, fileTypeView]);
+
+  // NF cancelada/inativa sem card — aparece só num aviso.
+  const nfOrphans = useMemo(() =>
+    nfMode && nfTerm === searchDigits
+      ? (nfCards ?? []).filter(c => c.orphan && (c.file_type || 'saida') === fileTypeView)
+      : [],
+    [nfMode, nfTerm, searchDigits, nfCards, fileTypeView]);
 
   // Group by status
   const groups = useMemo(() => ({
@@ -825,15 +876,21 @@ export default function HandlingPage() {
   }), [filtered]);
 
   // Global summary
-  const totalOrders     = filtered.reduce((a, c) => a + c.total_orders, 0);
-  const completedOrders = filtered.reduce((a, c) => a + c.completed_orders, 0);
+  // Na busca por NF o topo continua somando todos os cards do período.
+  const summaryCards    = nfMode ? byFileType : filtered;
+  const totalOrders     = summaryCards.reduce((a, c) => a + c.total_orders, 0);
+  const completedOrders = summaryCards.reduce((a, c) => a + c.completed_orders, 0);
   const globalPct       = totalOrders > 0 ? Math.round(completedOrders / totalOrders * 100) : 0;
 
   function handleCardClick(card: SessionCard) {
-    const url = card.seller_id
-      ? `/scan/${card.session_id}?seller_id=${card.seller_id}`
-      : `/scan/${card.session_id}`;
-    navigate(url);
+    const params = new URLSearchParams();
+    if (card.seller_id) params.set('seller_id', String(card.seller_id));
+    const hit = card.nf_matches?.find(m => m.situation !== 'cancelled' && m.situation !== 'inactive' && m.situation !== 'held');
+    if (hit) params.set('nf_order', String(hit.order_id));
+    // A busca por NF não fica guardada: ao voltar, a tela abre sem ela.
+    if (nfMode) setFilter({ search: '' });
+    const qs = params.toString();
+    navigate(`/scan/${card.session_id}${qs ? `?${qs}` : ''}`);
   }
 
   function handleCardCtxMenu(e: React.MouseEvent, card: SessionCard) {
@@ -932,8 +989,8 @@ export default function HandlingPage() {
               value={search}
               onChange={e => setFilter({ search: e.target.value })}
               onKeyDown={e => { if (e.key === 'Escape') setFilter({ search: '' }); }}
-              placeholder="Buscar seller..."
-              aria-label="Buscar seller"
+              placeholder="Buscar seller ou NF..."
+              aria-label="Buscar seller ou NF"
               autoComplete="off"
               className={`${inputCls} w-full pl-9 pr-9 py-2`}
               style={inputStyle}
@@ -1062,10 +1119,27 @@ export default function HandlingPage() {
         )}
       </div>
 
-      {!isLoading && filtered.length === 0 && (
+      {nfOrphans.length > 0 && (
+        <div className="rounded-xl border border-bad/40 bg-bad/10 px-4 py-3 space-y-1">
+          <p className="text-xs font-semibold text-bad">NF sem card no Manuseios</p>
+          {nfOrphans.flatMap(c => (c.nf_matches ?? []).map(m => {
+            const [y, mo, d] = c.session_date.slice(0, 10).split('-');
+            return (
+              <p key={`${c.card_id}_${m.order_id}`} className="text-sm text-t1">
+                <span className="font-mono font-bold">NF {m.nf_number}</span>
+                {' · '}{c.seller_name}{' · '}{NF_MATCH_LABEL[m.situation] ?? m.situation}{' · '}{d}/{mo}
+              </p>
+            );
+          }))}
+        </div>
+      )}
+
+      {!isLoading && filtered.length === 0 && !(nfMode && nfOrphans.length > 0) && (
         <div className="text-center py-20 text-t5">
           <Package size={48} className="mx-auto mb-4 opacity-30" />
-          <p className="text-sm font-medium">Nenhum card encontrado</p>
+          <p className="text-sm font-medium">
+            {nfMode ? (nfFetching || nfTerm !== searchDigits ? 'Procurando a NF...' : `Nenhuma NF com "${searchDigits}" neste período`) : 'Nenhum card encontrado'}
+          </p>
           <p className="text-xs mt-1">Ajuste os filtros ou importe um arquivo no Dashboard</p>
         </div>
       )}

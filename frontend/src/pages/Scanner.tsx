@@ -218,6 +218,9 @@ export default function ScannerPage() {
   const [searchParams] = useSearchParams();
   const sellerIdParam = searchParams.get('seller_id');
   const sellerId = sellerIdParam ? Number(sellerIdParam) : undefined;
+  // NF achada pela busca do Manuseios (17/12/2026): vai para o topo da lista,
+  // destacada. Só posiciona — não abre a NF.
+  const focusOrderId = Number(searchParams.get('nf_order')) || undefined;
   const qc = useQueryClient();
   const inputRef = useRef<HTMLInputElement>(null);
   const itemsRef = useRef<HTMLDivElement>(null);
@@ -1625,8 +1628,12 @@ export default function ScannerPage() {
                 ? (statusView === 'nao_bipadas' ? 'Não há NFs pendentes.' : 'Nenhuma NF bipada ainda.')
                 : 'Todas as NFs estão escondidas pelos filtros.'}
             </p>
-          ) : (searchQuery ? searchResults : visibleOrders).map(order => {
+          ) : (searchQuery ? searchResults : (() => {
+            const focus = focusOrderId ? localOrders.find(o => o.id === focusOrderId) : undefined;
+            return focus ? [focus, ...visibleOrders.filter(o => o.id !== focus.id)] : visibleOrders;
+          })()).map(order => {
             const isActive = order.id === activeOrderId;
+            const isFocus = !searchQuery && order.id === focusOrderId;
             const pct = order.items_total > 0 ? Math.round((order.items_scanned / order.items_total) * 100) : 0;
             const dotColor = order.is_inactive ? 'bg-red-500/60'
               : order.status === 'completed' ? 'bg-green-400'
@@ -1685,7 +1692,7 @@ export default function ScannerPage() {
                   else if (canOpenByClick) handleListOpen(order);
                 }}
                 title={isAuditable ? 'Clique para consultar' : canOpenByClick ? 'Clique para abrir esta NF' : undefined}
-                className={`group px-2.5 py-1 rounded-lg mb-[3px] border transition ${(isAuditable || canOpenByClick) ? 'cursor-pointer hover:border-violet-500/40' : ''} ${isActive ? 'bg-violet-600/20 border-ok/40' : 'border-transparent bg-surface-2/60'}`}>
+                className={`group px-2.5 py-1 rounded-lg mb-[3px] border transition ${(isAuditable || canOpenByClick) ? 'cursor-pointer hover:border-violet-500/40' : ''} ${isActive ? 'bg-violet-600/20 border-ok/40' : isFocus ? 'border-warn bg-warn/10' : 'border-transparent bg-surface-2/60'}`}>
                 <div className="flex items-center gap-1.5">
                   <div className={`w-2 h-2 rounded-full flex-shrink-0 ${dotColor}`} />
                   <p className="text-[17px] leading-tight font-mono font-bold text-t1 truncate flex-1">{numberLabel}</p>

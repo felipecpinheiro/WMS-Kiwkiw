@@ -3484,11 +3484,19 @@ def session_cards(
     date_from: Optional[date] = None,
     date_to: Optional[date] = None,
     pending_from: Optional[date] = None,
+    nf: Optional[str] = None,
     current_user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """
     Retorna uma lista de cards, um por (session, seller).
+
+    nf (17/12/2026): só dígitos. Devolve apenas os cards que têm uma NF cujo
+    número CONTÉM esses dígitos (ou cuja chave é exatamente eles), com
+    `nf_matches` (número + situação). NF cancelada/inativa cujo seller ficou
+    sem card volta como item com `orphan: True` (a tela mostra num aviso).
+    Respeita período, pendências, unidade e escopo do operador. Sem o
+    parâmetro, a resposta é a de sempre.
     Se um upload contém 3 sellers, retorna 3 cards separados.
     Cada card tem contagens de pedidos e status derivado dessa combinação.
 
@@ -3643,6 +3651,26 @@ def session_cards(
     # contando como EM ABERTO; isto aqui só alimenta o aviso do card.
     paused_ids = _paused_order_ids(db, all_order_ids)
 
+    nf_term = "".join(ch for ch in (nf or "") if ch.isdigit()) or None
+
+    def _nf_situation(o) -> str:
+        st = o.status.value if hasattr(o.status, "value") else o.status
+        if st == "cancelled":
+            return "cancelled"
+        if st == "inactive":
+            return "inactive"
+        if st == "completed":
+            return "completed"
+        if st == "interrupted":
+            return "interrupted"
+        if o.id in held_ids:
+            return "held"
+        if o.id in paused_ids:
+            return "paused"
+        if st == "scanning":
+            return "scanning"
+        return "open"
+
     cards = []
     for session in sessions:
         # Agrupa ordens por seller dentro desta sessão
@@ -3682,6 +3710,31 @@ def session_cards(
         for sid, info in seller_orders.items():
             all_orders = info["orders"]
 
+            nf_matches: list = []
+            if nf_term:
+                for _o in all_orders:
+                    if nf_term in str(_o.nf_number or "") or (_o.danfe_key or "") == nf_term:
+                        nf_matches.append({
+                            "order_id": _o.id,
+                            "nf_number": _o.nf_number,
+                            "situation": _nf_situation(_o),
+                        })
+                if not nf_matches:
+                    continue
+                nf_matches.sort(key=lambda n: str(n["nf_number"] or ""))
+                _ft = getattr(session, "file_type", None)
+                _ft = _ft.value if hasattr(_ft, "value") else _ft
+                orphan = {
+                    "orphan": True,
+                    "card_id": f"orphan_{session.id}_{sid}",
+                    "session_id": session.id,
+                    "seller_id": sid,
+                    "seller_name": info["seller_name"],
+                    "session_date": str(session.session_date),
+                    "file_type": "entrada" if (_ft or "").lower() == "entrada" else "saida",
+                    "nf_matches": nf_matches,
+                }
+
             # Exclui pedidos cancelados do total visível no kanban.
             # Se TODOS estiverem cancelados/inativos → não exibe o card.
             active_orders = [
@@ -3689,6 +3742,8 @@ def session_cards(
                 if (o.status.value if hasattr(o.status, "value") else o.status) not in ("cancelled", "inactive")
             ]
             if not active_orders:
+                if nf_matches:
+                    cards.append(orphan)
                 continue  # seller totalmente cancelado/inativo — remove o card
 
             # Card de dia anterior (pending_from) só entra se ainda tem NF em
@@ -3857,6 +3912,8 @@ def session_cards(
                 "discontinued_skus": discontinued_skus_here,
                 # Só entrada; lista vazia na saída.
                 "nfs": nfs_list,
+                # Só com ?nf= (17/12/2026): as NFs do card que casaram.
+                "nf_matches": nf_matches,
             })
 
     return cards

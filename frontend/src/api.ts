@@ -282,7 +282,14 @@ export interface SessionCard {
   paused_orders?: number;
   /** NFs do card de ENTRADA (vazia na saída), já ordenadas pelo servidor. */
   nfs?: { order_id: number; nf_number: string; situation: 'scanning' | 'paused' | 'open' | 'held' | 'done' }[];
+  /** Busca por NF (?nf=): NFs do card que casaram. */
+  nf_matches?: { order_id: number; nf_number: string; situation: NfMatchSituation }[];
+  /** NF cancelada/inativa cujo seller ficou sem card — só para o aviso. */
+  orphan?: boolean;
 }
+
+export type NfMatchSituation =
+  'open' | 'scanning' | 'paused' | 'held' | 'completed' | 'interrupted' | 'cancelled' | 'inactive';
 
 export interface DuplicateOrderInfo {
   nf_number: string;

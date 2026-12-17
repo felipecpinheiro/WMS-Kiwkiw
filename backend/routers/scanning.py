@@ -3030,6 +3030,8 @@ def _nf_status_rows(
             "sessao": o.session_id,
             "status_bruto": status_raw,
             "motivo_interrupcao": motivo_map.get(o.id),
+            # Hora Bipagem (17/12/2026): quando virou Concluído/Interrompido.
+            "hora_bipagem": o.completed_at.strftime("%d/%m %H:%M") if o.completed_at else None,
         })
 
     return rows, total
@@ -3111,7 +3113,7 @@ def export_nf_status_csv(
         "NF", "Situacao", "Cliente Final", "Transportadora",
         "Itens Previstos", "Itens Bipados", "Ultimo Scan", "Operador",
         "Chave DANFE", "Data NF", "Importado em", "Sessao", "Status Bruto",
-        "Motivo da Interrupcao",
+        "Motivo da Interrupcao", "Hora Bipagem",
     ])
     for r in rows:
         writer.writerow([
@@ -3119,7 +3121,7 @@ def export_nf_status_csv(
             r["itens_previstos"], r["itens_bipados"], r["ultimo_scan"] or "",
             r["operador"] or "", r["chave_danfe"] or "", r["data_nf"] or "",
             r["importado_em"] or "", r["sessao"] or "", r["status_bruto"],
-            r["motivo_interrupcao"] or "",
+            r["motivo_interrupcao"] or "", r["hora_bipagem"] or "",
         ])
 
     output.seek(0)

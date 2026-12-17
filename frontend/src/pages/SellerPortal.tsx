@@ -43,6 +43,13 @@ import Logo from '../components/Logo';
 import FulfillmentLoader from '../components/FulfillmentLoader';
 import { useDelayedLoading } from '../hooks/useDelayedLoading';
 
+// Hora Bipagem (17/12/2026): "dd/mm HH:MM" cortado do texto ISO do servidor
+// (já em Brasília) — nunca passa por `new Date`, que mudaria o fuso. Vazio = traço.
+function fmtBip(iso?: string | null): string {
+  if (!iso || iso.length < 16) return '—';
+  return `${iso.slice(8, 10)}/${iso.slice(5, 7)} ${iso.slice(11, 16)}`;
+}
+
 // ─── Tipos ────────────────────────────────────────────────────────────────────
 
 type Tab = 'dashboard' | 'orders' | 'stock' | 'unscanned' | 'movements' | 'finance' | 'supplies' | 'expiry' | 'inbound';
@@ -338,6 +345,10 @@ export default function SellerPortalPage() {
   const [search, setSearch] = useState('');
   const [exportingStock, setExportingStock] = useState(false);
   const [statusFilter, setStatusFilter] = useState('');
+  // Hora Bipagem (17/12/2026): filtro "bipados de/até" e ordem — sobre a lista já carregada.
+  const [bipFrom, setBipFrom] = useState('');
+  const [bipTo, setBipTo] = useState('');
+  const [ordSort, setOrdSort] = useState<'' | 'bip_desc' | 'bip_asc'>('');
   const [dateFrom, setDateFrom] = useState(today);
   const [dateTo, setDateTo]     = useState(today);
   const [sort, setSort] = useState<SortState>({ col: '', dir: null });
@@ -463,8 +474,21 @@ export default function SellerPortalPage() {
       statusFilter === STATUS_FILTER_NOT_COMPLETED
         ? (o.status !== 'completed' && o.status !== 'interrupted')
         : (STATUS_CONFIG[o.status]?.label ?? o.status) === statusFilter
-    )),
+    )) &&
+    // Bipados de/até: compara o dia cortado do texto (nunca passa por Date — fuso).
+    (!(bipFrom || bipTo) || (!!o.completed_at
+      && (!bipFrom || o.completed_at.slice(0, 10) >= bipFrom)
+      && (!bipTo || o.completed_at.slice(0, 10) <= bipTo))),
   );
+  if (ordSort) {
+    // Sem hora vai sempre para o fim. Texto ISO ordena igual à data.
+    filteredOrders.sort((a: any, b: any) => {
+      if (!a.completed_at) return b.completed_at ? 1 : 0;
+      if (!b.completed_at) return -1;
+      const c = a.completed_at < b.completed_at ? -1 : a.completed_at > b.completed_at ? 1 : 0;
+      return ordSort === 'bip_asc' ? c : -c;
+    });
+  }
 
   // Renderização incremental (mesmo mecanismo de Movimentações) — a lista de
   // pedidos não tem mais teto no backend (17/09/2026), então sellers grandes
@@ -622,7 +646,7 @@ export default function SellerPortalPage() {
   // Pedidos: mesmo mecanismo de carregar mais ao rolar (17/09/2026).
   useEffect(() => {
     setOrdersVisible(500);
-  }, [search, statusFilter, dateFrom, dateTo, tab]);
+  }, [search, statusFilter, dateFrom, dateTo, tab, bipFrom, bipTo, ordSort]);
 
   useEffect(() => {
     if (tab !== 'orders' || !ordersHasMore) return;
@@ -981,6 +1005,26 @@ export default function SellerPortalPage() {
                   {Array.from(new Set(Object.entries(STATUS_CONFIG).filter(([k]) => k !== 'cancelled').map(([, v]) => v.label)))
                     .map(label => <option key={label} value={label}>{label}</option>)}
                 </select>
+
+                <div className="flex flex-wrap items-center gap-1.5 text-xs text-t3">
+                  <span className="whitespace-nowrap">Bipados de</span>
+                  <input type="date" value={bipFrom} onChange={e => setBipFrom(e.target.value)}
+                    className="w-[140px] min-w-0 border border-line rounded-lg px-2 py-1 text-sm bg-surface text-t1 outline-none focus:ring-2 focus:ring-violet-500" />
+                  <span>até</span>
+                  <input type="date" value={bipTo} onChange={e => setBipTo(e.target.value)}
+                    className="w-[140px] min-w-0 border border-line rounded-lg px-2 py-1 text-sm bg-surface text-t1 outline-none focus:ring-2 focus:ring-violet-500" />
+                  {(bipFrom || bipTo) && (
+                    <button type="button" onClick={() => { setBipFrom(''); setBipTo(''); }}
+                      className="text-t4 hover:text-t2 underline">limpar</button>
+                  )}
+                </div>
+
+                <select value={ordSort} onChange={e => setOrdSort(e.target.value as any)}
+                  className="border border-line rounded-lg px-3 py-1.5 text-sm bg-surface text-t1 outline-none focus:ring-2 focus:ring-violet-500">
+                  <option value="">Ordem: integração (padrão)</option>
+                  <option value="bip_desc">Hora Bipagem: mais recente</option>
+                  <option value="bip_asc">Hora Bipagem: mais antiga</option>
+                </select>
               </PeriodFilter>
 
               {/* Total no topo — antes só aparecia no rodapé, obrigando rolar a lista
@@ -1006,7 +1050,12 @@ export default function SellerPortalPage() {
                       <div key={o.id} className="p-3 rounded-xl border border-line-soft bg-surface">
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-sm font-mono font-medium text-t1">NF {o.nf_number}</span>
-                          <span className={`inline-flex px-2 py-0.5 rounded-full text-xs font-medium flex-shrink-0 ${st.cls}`}>{st.label}{o.unscanned_asterisk ? '*' : ''}</span>
+                          <div className="flex items-center gap-1.5 flex-shrink-0">
+                            {o.completed_at && (
+                              <span className="text-[11px] text-t4 whitespace-nowrap">Bipado {fmtBip(o.completed_at)}</span>
+                            )}
+                            <span className={`inline-flex px-2 py-0.5 rounded-full text-xs font-medium ${st.cls}`}>{st.label}{o.unscanned_asterisk ? '*' : ''}</span>
+                          </div>
                         </div>
                         <p className="text-sm text-t2 mt-1 break-words">{o.customer_name}</p>
                         <p className="text-[11px] text-t4 mt-0.5">
@@ -1038,7 +1087,7 @@ export default function SellerPortalPage() {
                 <table className="w-full">
                   <thead>
                     <tr className="bg-surface-2 border-b border-line-soft">
-                      {['NF', 'Cliente Final', 'Transportadora', 'Data da Integração', 'Status', 'Motivo'].map(h => (
+                      {['NF', 'Cliente Final', 'Hora Bipagem', 'Transportadora', 'Data da Integração', 'Status', 'Motivo'].map(h => (
                         <th key={h} className="text-left text-[11px] font-semibold text-t3 uppercase tracking-wide py-2.5 px-3">{h}</th>
                       ))}
                     </tr>
@@ -1050,6 +1099,7 @@ export default function SellerPortalPage() {
                         <tr key={o.id} className="border-b border-line-soft hover:bg-surface-2">
                           <td className="py-2.5 px-3 text-sm font-mono text-t2">{o.nf_number}</td>
                           <td className="py-2.5 px-3 text-sm text-t1">{o.customer_name}</td>
+                          <td className="py-2.5 px-3 text-sm text-t3 whitespace-nowrap font-mono">{fmtBip(o.completed_at)}</td>
                           <td className="py-2.5 px-3 text-sm text-t3">{o.carrier || '—'}</td>
                           <td className="py-2.5 px-3 text-sm text-t3">
                             {o.imported_at ? format(new Date(o.imported_at), 'dd/MM/yy') : o.order_date ? format(new Date(o.order_date + 'T00:00:00'), 'dd/MM/yy') : '—'}
@@ -1074,7 +1124,7 @@ export default function SellerPortalPage() {
                         </tr>
                       );
                     }) : (
-                      <tr><td colSpan={6} className="text-center text-sm text-t4 py-10">Nenhum pedido encontrado</td></tr>
+                      <tr><td colSpan={7} className="text-center text-sm text-t4 py-10">Nenhum pedido encontrado</td></tr>
                     )}
                   </tbody>
                 </table>

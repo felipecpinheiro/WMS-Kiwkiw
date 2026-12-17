@@ -186,6 +186,9 @@ def run_light_migrations():
             # order_has_stock_applied() em services/stock_manager.py.
             if not col_exists("orders", "stock_applied_at"):
                 index_migrations.append("ALTER TABLE orders ADD COLUMN stock_applied_at TIMESTAMP")
+            # Hora Bipagem (17/12/2026) — sem backfill: NF anterior fica com traço.
+            if not col_exists("orders", "completed_at"):
+                index_migrations.append("ALTER TABLE orders ADD COLUMN completed_at TIMESTAMP")
             # 17/09/2026: nf_key era VARCHAR(50) e estourava quando o import
             # monta a chave automática "NF_nome-do-seller" (sem coluna própria
             # na planilha) e o seller tem nome longo — StringDataRightTruncation
@@ -465,6 +468,8 @@ def run_light_migrations():
                 index_migrations.append("ALTER TABLE orders ADD COLUMN reactivated_at DATETIME")
             if "stock_applied_at" not in existing_ord:
                 index_migrations.append("ALTER TABLE orders ADD COLUMN stock_applied_at DATETIME")
+            if "completed_at" not in existing_ord:
+                index_migrations.append("ALTER TABLE orders ADD COLUMN completed_at DATETIME")
             # Caixa padrão do seller no Scanner (05/11/2026).
             _seller_cols = {r[1] for r in db.execute(text("PRAGMA table_info(sellers)")).fetchall()}
             if "default_box" not in _seller_cols:

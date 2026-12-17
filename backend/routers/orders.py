@@ -446,6 +446,7 @@ def list_orders(
             "imported_at": order.imported_at,
             "session_id": order.session_id,
             "stock_applied_at": order.stock_applied_at,
+            "completed_at": order.completed_at,
             "items": [
                 {
                     "id": item.id,
@@ -1023,6 +1024,7 @@ def get_order(
         imported_at=order.imported_at,
         session_id=order.session_id,
         stock_applied_at=order.stock_applied_at,
+        completed_at=order.completed_at,
         items=[
             schemas.OrderItemResponse(
                 id=item.id,

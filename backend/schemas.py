@@ -445,6 +445,8 @@ class OrderResponse(BaseModel):
     # Vazio = a NF ainda não baixou estoque (falta transportadora ou produto
     # cadastrado). Ver services/stock_manager.py — 06/08/2026.
     stock_applied_at: Optional[datetime] = None
+    # Hora Bipagem (17/12/2026): quando virou Concluído/Interrompido. Vazio = traço.
+    completed_at: Optional[datetime] = None
     items: List[OrderItemResponse] = []
 
     class Config:

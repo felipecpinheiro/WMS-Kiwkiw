@@ -653,14 +653,14 @@ function NfStatusTab() {
               <tr className="bg-surface-2 border-b border-line-soft">
                 {['NF', 'Situação', 'Cliente Final', 'Transportadora', 'Itens Previstos',
                   'Itens Bipados', 'Último Scan', 'Operador', 'Chave DANFE', 'Data NF',
-                  'Importado em', 'Sessão', 'Status Bruto'].map(h => (
+                  'Importado em', 'Sessão', 'Status Bruto', 'Hora Bipagem'].map(h => (
                   <th key={h} className="text-left text-[11px] font-semibold text-t3 uppercase tracking-wide py-2.5 px-3 whitespace-nowrap">{h}</th>
                 ))}
               </tr>
             </thead>
             <tbody>
               {!sellerId ? (
-                <tr><td colSpan={13} className="text-center py-10">
+                <tr><td colSpan={14} className="text-center py-10">
                   <Package size={28} className="text-t5 mx-auto mb-2" />
                   <p className="text-sm text-t4">Selecione um seller para consultar</p>
                 </td></tr>
@@ -668,19 +668,19 @@ function NfStatusTab() {
                 /* Sem isso a tabela seguiria exibindo o resultado do filtro
                    anterior, que alguem poderia mandar ao cliente como se fosse
                    do periodo novo. */
-                <tr><td colSpan={13} className="text-center py-10">
+                <tr><td colSpan={14} className="text-center py-10">
                   <AlertTriangle size={28} className="text-bad/50 mx-auto mb-2" />
                   <p className="text-sm text-t4">Ajuste o período para ver o resultado</p>
                 </td></tr>
               ) : error ? (
-                <tr><td colSpan={13} className="text-center py-10">
+                <tr><td colSpan={14} className="text-center py-10">
                   <AlertTriangle size={28} className="text-bad/50 mx-auto mb-2" />
                   <p className="text-sm text-bad">
                     {(error as any)?.response?.data?.detail || 'Falha ao carregar a lista'}
                   </p>
                 </td></tr>
               ) : isLoading ? (
-                <tr><td colSpan={13}><div className="relative min-h-[160px]"><FulfillmentLoader show={showNfStatusLoader} title="Preparando o status das NFs" /></div></td></tr>
+                <tr><td colSpan={14}><div className="relative min-h-[160px]"><FulfillmentLoader show={showNfStatusLoader} title="Preparando o status das NFs" /></div></td></tr>
               ) : rows.length > 0 ? rows.map((r: any) => {
                 const st = situacaoStyle(r.situacao || '');
                 return (
@@ -702,10 +702,11 @@ function NfStatusTab() {
                     <td className="py-2 px-3 text-xs font-mono text-t3 whitespace-nowrap">{r.importado_em || '—'}</td>
                     <td className="py-2 px-3 text-xs font-mono text-t4 text-right">{r.sessao ?? '—'}</td>
                     <td className="py-2 px-3 text-[11px] font-mono text-t4">{r.status_bruto}</td>
+                    <td className="py-2 px-3 text-xs font-mono text-t3 whitespace-nowrap">{r.hora_bipagem || '—'}</td>
                   </tr>
                 );
               }) : (
-                <tr><td colSpan={13} className="text-center py-10">
+                <tr><td colSpan={14} className="text-center py-10">
                   <Package size={28} className="text-t5 mx-auto mb-2" />
                   <p className="text-sm text-t4">Nenhuma NF encontrada para os filtros selecionados</p>
                 </td></tr>

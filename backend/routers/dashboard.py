@@ -777,6 +777,8 @@ def seller_dashboard(
             "carrier": o.carrier,
             "order_date": str(o.order_date) if o.order_date else None,
             "imported_at": o.imported_at.isoformat() if o.imported_at else None,
+            # Hora Bipagem (17/12/2026) — vazio = traço na tela.
+            "completed_at": o.completed_at.isoformat() if o.completed_at else None,
             "status": o.status.value if hasattr(o.status, 'value') else o.status,
             "items_count": items_count_map.get(o.id, 0),
             "interrupt_reason": interrupt_reason_map.get(o.id),

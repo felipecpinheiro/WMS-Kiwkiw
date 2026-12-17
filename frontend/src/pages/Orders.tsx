@@ -204,6 +204,10 @@ function OrderRow({ order, onClick }: { order: Order; onClick: () => void }) {
         </span>
       </td>
       <td className="py-2.5 px-3 text-sm text-t2 max-w-[180px] truncate">{order.customer_name}</td>
+      <td className="py-2.5 px-3 text-sm text-t3 font-mono whitespace-nowrap" title="Hora em que a NF foi concluída ou interrompida">
+        {/* Cortado do texto (já em Brasília) — sem new Date, que mudaria o fuso. */}
+        {order.completed_at ? `${order.completed_at.slice(8, 10)}/${order.completed_at.slice(5, 7)} ${order.completed_at.slice(11, 16)}` : '—'}
+      </td>
       <td className="py-2.5 px-3 text-sm text-t3">{order.seller_name}</td>
       <td className="py-2.5 px-3 text-sm text-t3">{order.carrier || '—'}</td>
       <td className="py-2.5 px-3">
@@ -1124,6 +1128,7 @@ export default function OrdersPage() {
               <tr className="border-b border-line-soft bg-surface-2">
                 <SortableHeader label="NF" col="nf_number" sortCol={sortCol} sortDir={sortDir} onSort={handleSort} />
                 <SortableHeader label="Cliente" col="customer_name" sortCol={sortCol} sortDir={sortDir} onSort={handleSort} />
+                <SortableHeader label="Hora Bipagem" col="completed_at" sortCol={sortCol} sortDir={sortDir} onSort={handleSort} />
                 <SortableHeader label="Seller" col="seller_name" sortCol={sortCol} sortDir={sortDir} onSort={handleSort} />
                 <SortableHeader label="Transportadora" col="carrier" sortCol={sortCol} sortDir={sortDir} onSort={handleSort} />
                 <SortableHeader label="Status" col="status" sortCol={sortCol} sortDir={sortDir} onSort={handleSort} />
@@ -1141,7 +1146,7 @@ export default function OrdersPage() {
               ))}
               {sorted.length === 0 && (
                 <tr>
-                  <td colSpan={7} className="text-center text-sm text-t4 py-10">
+                  <td colSpan={8} className="text-center text-sm text-t4 py-10">
                     Nenhum pedido encontrado
                   </td>
                 </tr>

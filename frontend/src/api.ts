@@ -172,6 +172,8 @@ export interface Order {
   // null = a NF ainda não baixou estoque (falta transportadora ou produto
   // cadastrado). O estoque baixa na importação desde 06/08/2026.
   stock_applied_at?: string | null;
+  // Hora Bipagem (17/12/2026): quando virou Concluído/Interrompido. Vazio = traço.
+  completed_at?: string | null;
   items: OrderItem[];
 }
 

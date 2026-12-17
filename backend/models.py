@@ -7,6 +7,7 @@ from sqlalchemy import (
     Column, Integer, String, Float, Boolean, DateTime, Text, LargeBinary,
     ForeignKey, Enum, Date, UniqueConstraint, Index, Table, Numeric
 )
+from sqlalchemy import event
 from sqlalchemy.orm import relationship, deferred
 from sqlalchemy.sql import func
 import enum
@@ -366,6 +367,11 @@ class Order(Base):
     reactivated_at = Column(DateTime, nullable=True)         # marca o "corte de ciclo" ao reativar NF inativada — bipagem/estoque anteriores a esta data não contam mais
     stock_applied_at = Column(DateTime, nullable=True)       # quando esta NF baixou estoque (06/08/2026: a baixa passou a ser no import, não na bipagem). Vazio = ainda não baixou
     inbound_appointment_id = Column(Integer, ForeignKey("inbound_appointments.id"), nullable=True, index=True)  # Agendamento de Inbound (23/10/2026): NF de entrada criada pelo seller. Nulo = NF comum
+    # Hora Bipagem (17/12/2026): quando a NF de SAÍDA virou Concluído ou
+    # Interrompido, em Brasília. Gravada SOZINHA pelo listener `_stamp_completed_at`
+    # (fim do arquivo), qualquer que seja o caminho. Fica a da última mudança;
+    # voltar a ficar em aberto NÃO apaga. Vazio = nunca concluiu desde o deploy.
+    completed_at = Column(DateTime, nullable=True)
 
     # Relacionamentos
     seller = relationship("Seller")
@@ -1318,3 +1324,27 @@ class ExpiryLoginModalDismissal(Base):
     dismissed_date = Column(Date, nullable=False)
 
     __table_args__ = (UniqueConstraint("user_id", "dismissed_date", name="uq_expiry_login_modal_dismissal"),)
+
+
+
+# ============================================================
+# Hora Bipagem (17/12/2026)
+# ============================================================
+# Um único ponto grava `orders.completed_at`: toda atribuição de `Order.status`
+# para COMPLETED ou INTERRUPTED. Cobre todos os caminhos (último bipe, caixa,
+# SKU sem leitura, finalizar sem bipagem, forçar conclusão) sem tocar neles.
+# ⚠️ `query(...).update({"status": ...})` em massa NÃO passa por aqui — se algum
+# dia for criado, precisa gravar `completed_at` junto. NF de entrada não grava.
+_DONE_STATUSES = {"completed", "interrupted"}
+
+
+@event.listens_for(Order.status, "set")
+def _stamp_completed_at(target, value, oldvalue, initiator):
+    novo = value.value if hasattr(value, "value") else value
+    antigo = oldvalue.value if hasattr(oldvalue, "value") else oldvalue
+    if novo not in _DONE_STATUSES or novo == antigo:
+        return
+    ft = target.file_type.value if hasattr(target.file_type, "value") else target.file_type
+    if ft == FileType.IMPORT.value:
+        return
+    target.completed_at = now_brasilia()

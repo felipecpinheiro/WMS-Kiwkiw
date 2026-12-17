@@ -12,6 +12,9 @@ Acesso:
   * admin   -> lê qualquer seller com `?seller_id=`; atende pedidos no escopo
                do próprio get_user_seller_ids (admin = sem filtro).
   * manager -> lê e atende dentro dos sellers que atende (`get_user_seller_ids`).
+  * admin/manager também GRAVAM (17/12/2026) com `?seller_id=`: linhas, dias
+    de aviso, pedido e cancelamento de descarte — via `_seller_for_edit`.
+    Linha `a_chegar` (inbound não conferido) fica só com o seller.
   * operator-> só leitura das listagens.
 
 Fase 1 não integra com import nem com bipagem; esses pontos entram nas fases
@@ -90,6 +93,34 @@ def _assert_scope(user: models.User, seller_id: int, seller_ids: Optional[List[i
         return
     if seller_id not in seller_ids:
         raise HTTPException(status_code=403, detail="Fora do escopo do usuário")
+
+def _seller_for_edit(
+    user: models.User, seller_id_param: Optional[int], db: Session,
+    seller_ids: Optional[List[int]],
+) -> int:
+    """
+    Gravação de vencimentos (17/12/2026). `client` grava só no próprio seller
+    (igual `_seller_for_write`). Admin e gerente também gravam, informando
+    `?seller_id=` — o gerente só nos sellers que atende. Operador: 403.
+    """
+    r = _role(user)
+    if r == "client":
+        return _seller_for_write(user)
+    if r not in ("admin", "manager"):
+        raise HTTPException(status_code=403, detail="Acesso negado — só seller, gerente ou admin editam vencimentos")
+    sid = _seller_for_read(user, seller_id_param, db)
+    _assert_scope(user, sid, seller_ids)
+    return sid
+
+
+def _assert_staff_can_touch(user: models.User, line: models.ExpiryLine) -> None:
+    """Equipe interna só mexe em linha já chegada (ativa) — nunca em `a_chegar`."""
+    if _role(user) != "client" and line.state != "ativo":
+        raise HTTPException(
+            status_code=422,
+            detail="Vencimento de carga ainda não conferida — só o seller altera pelo agendamento",
+        )
+
 
 
 # ───────────────────────────────────────────────────────────────────────
@@ -300,10 +331,12 @@ def _validate_new_line(db: Session, seller_id: int, sku: str, qty: int, exclude_
 @router.post("/lines", response_model=schemas.ExpiryLineOut, status_code=201)
 def create_line(
     body: schemas.ExpiryLineIn,
+    seller_id: Optional[int] = Query(None),
     current_user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    seller_ids: Optional[List[int]] = Depends(get_user_seller_ids),
 ):
-    sid = _seller_for_write(current_user)
+    sid = _seller_for_edit(current_user, seller_id, db, seller_ids)
     sku = (body.sku or "").strip()
     try:
         parsed = expiry_calc.parse_expiry_date(body.expiry_date_text or "")
@@ -371,10 +404,12 @@ def _single_line_out(db: Session, seller_id: int, line: models.ExpiryLine) -> di
 def update_line(
     line_id: int,
     body: schemas.ExpiryLineEditIn,
+    seller_id: Optional[int] = Query(None),
     current_user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    seller_ids: Optional[List[int]] = Depends(get_user_seller_ids),
 ):
-    sid = _seller_for_write(current_user)
+    sid = _seller_for_edit(current_user, seller_id, db, seller_ids)
     line = db.query(models.ExpiryLine).filter(
         models.ExpiryLine.id == line_id,
         models.ExpiryLine.seller_id == sid,
@@ -382,6 +417,7 @@ def update_line(
     ).first()
     if not line:
         raise HTTPException(status_code=404, detail="Linha de vencimento não encontrada")
+    _assert_staff_can_touch(current_user, line)
 
     antes = {"expiry_date": str(line.expiry_date), "qty_atual": int(line.qty_atual)}
     new_date: Optional[date] = None
@@ -460,10 +496,12 @@ def update_line(
 @router.delete("/lines/{line_id}", status_code=204)
 def delete_line(
     line_id: int,
+    seller_id: Optional[int] = Query(None),
     current_user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    seller_ids: Optional[List[int]] = Depends(get_user_seller_ids),
 ):
-    sid = _seller_for_write(current_user)
+    sid = _seller_for_edit(current_user, seller_id, db, seller_ids)
     line = db.query(models.ExpiryLine).filter(
         models.ExpiryLine.id == line_id,
         models.ExpiryLine.seller_id == sid,
@@ -471,6 +509,7 @@ def delete_line(
     ).first()
     if not line:
         raise HTTPException(status_code=404, detail="Linha de vencimento não encontrada")
+    _assert_staff_can_touch(current_user, line)
     reserved_here = int(db.query(
         func.coalesce(func.sum(models.ExpiryDisposal.qty), 0)
     ).filter(
@@ -607,10 +646,12 @@ def get_alert_config(
 @router.put("/alert-config", response_model=schemas.ExpiryAlertConfigOut)
 def put_alert_config(
     body: schemas.ExpiryAlertConfigIn,
+    seller_id: Optional[int] = Query(None),
     current_user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    seller_ids: Optional[List[int]] = Depends(get_user_seller_ids),
 ):
-    sid = _seller_for_write(current_user)
+    sid = _seller_for_edit(current_user, seller_id, db, seller_ids)
     if body.default_days < 0 or body.default_days > 3650:
         raise HTTPException(status_code=422, detail="Dias de aviso fora da faixa (0..3650)")
     row = db.query(models.ExpiryAlertConfig).filter(
@@ -627,16 +668,18 @@ def put_alert_config(
         user_id=current_user.id,
     )
     db.commit()
-    return get_alert_config(seller_id=None, current_user=current_user, db=db)
+    return get_alert_config(seller_id=sid, current_user=current_user, db=db)
 
 
 @router.put("/alert-config/sku", response_model=schemas.ExpiryAlertConfigOut)
 def put_alert_override(
     body: schemas.ExpiryAlertOverrideIn,
+    seller_id: Optional[int] = Query(None),
     current_user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    seller_ids: Optional[List[int]] = Depends(get_user_seller_ids),
 ):
-    sid = _seller_for_write(current_user)
+    sid = _seller_for_edit(current_user, seller_id, db, seller_ids)
     sku = (body.sku or "").strip()
     if not sku:
         raise HTTPException(status_code=422, detail="SKU é obrigatório")
@@ -672,7 +715,7 @@ def put_alert_override(
                 detail={"sku": sku, "days": int(body.days)}, user_id=current_user.id,
             )
     db.commit()
-    return get_alert_config(seller_id=None, current_user=current_user, db=db)
+    return get_alert_config(seller_id=sid, current_user=current_user, db=db)
 
 
 # ───────────────────────────────────────────────────────────────────────
@@ -682,10 +725,12 @@ def put_alert_override(
 @router.post("/disposals", response_model=schemas.ExpiryDisposalOut, status_code=201)
 def create_disposal(
     body: schemas.ExpiryDisposalIn,
+    seller_id: Optional[int] = Query(None),
     current_user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    seller_ids: Optional[List[int]] = Depends(get_user_seller_ids),
 ):
-    sid = _seller_for_write(current_user)
+    sid = _seller_for_edit(current_user, seller_id, db, seller_ids)
     if body.type not in ("descarte", "retirada"):
         raise HTTPException(status_code=422, detail="Tipo inválido — use descarte ou retirada")
     if body.qty is None or int(body.qty) <= 0:
@@ -698,6 +743,7 @@ def create_disposal(
     ).first()
     if not line:
         raise HTTPException(status_code=404, detail="Linha de vencimento não encontrada")
+    _assert_staff_can_touch(current_user, line)
 
     # Regra de 09/11/2026: descarte/retirada só de vencimento JÁ vencido
     # (mesmo critério da tela: data < hoje; no dia do vencimento ainda é válido).
@@ -780,10 +826,12 @@ def _disposal_to_out(db: Session, disp: models.ExpiryDisposal, line: Optional[mo
 @router.delete("/disposals/{disposal_id}", status_code=204)
 def cancel_disposal(
     disposal_id: int,
+    seller_id: Optional[int] = Query(None),
     current_user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    seller_ids: Optional[List[int]] = Depends(get_user_seller_ids),
 ):
-    sid = _seller_for_write(current_user)
+    sid = _seller_for_edit(current_user, seller_id, db, seller_ids)
     disp = db.query(models.ExpiryDisposal).filter(
         models.ExpiryDisposal.id == disposal_id,
         models.ExpiryDisposal.seller_id == sid,

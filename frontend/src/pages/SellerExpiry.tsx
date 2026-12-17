@@ -171,9 +171,10 @@ function SkuPicker({
 // ─────────────────────────────────────────────────────────────────────
 
 function DisposalDialog({
-  line, onClose, onCreated,
+  line, onClose, onCreated, writeSellerId,
 }: {
   line: ExpiryLine;
+  writeSellerId?: number;
   onClose: () => void;
   onCreated: () => void;
 }) {
@@ -182,7 +183,7 @@ function DisposalDialog({
   const [obs, setObs] = useState<string>('');
 
   const create = useMutation(
-    () => expiryApi.createDisposal({ expiry_line_id: line.id, type, qty, obs: obs || undefined }),
+    () => expiryApi.createDisposal({ expiry_line_id: line.id, type, qty, obs: obs || undefined }, writeSellerId),
     {
       onSuccess: () => {
         toast.success('Pedido registrado — a Kiwkiw vai atender.');
@@ -294,19 +295,19 @@ function DisposalDialog({
 // Painel de configuração de aviso (collapsable)
 // ─────────────────────────────────────────────────────────────────────
 
-function AlertConfigPanel({ config, onChanged }: { config: ExpiryAlertConfig; onChanged: () => void }) {
+function AlertConfigPanel({ config, onChanged, writeSellerId }: { config: ExpiryAlertConfig; onChanged: () => void; writeSellerId?: number }) {
   const [defaultDays, setDefaultDays] = useState<number>(config.default_days);
   const [newSku, setNewSku] = useState('');
   const [newDays, setNewDays] = useState<number>(30);
 
   useEffect(() => { setDefaultDays(config.default_days); }, [config.default_days]);
 
-  const putDefault = useMutation(() => expiryApi.putAlertConfig(defaultDays), {
+  const putDefault = useMutation(() => expiryApi.putAlertConfig(defaultDays, writeSellerId), {
     onSuccess: () => { toast.success('Padrão salvo'); onChanged(); },
     onError: (err: any) => { toast.error(err?.response?.data?.detail || 'Falha ao salvar.'); },
   });
   const putOverride = useMutation(
-    (data: { sku: string; days: number | null }) => expiryApi.putAlertOverride(data.sku, data.days),
+    (data: { sku: string; days: number | null }) => expiryApi.putAlertOverride(data.sku, data.days, writeSellerId),
     {
       onSuccess: () => { toast.success('Override salvo'); onChanged(); setNewSku(''); setNewDays(30); },
       onError: (err: any) => { toast.error(err?.response?.data?.detail || 'Falha ao salvar.'); },
@@ -396,11 +397,16 @@ function AlertConfigPanel({ config, onChanged }: { config: ExpiryAlertConfig; on
 // Tela principal
 // ─────────────────────────────────────────────────────────────────────
 
-export default function SellerExpiryTab({ sellerId, readOnly = false, initialSearch = '' }: {
+export default function SellerExpiryTab({ sellerId, readOnly = false, staffEdit = false, initialSearch = '' }: {
   sellerId: number;
   readOnly?: boolean;
+  // Admin/gerente editando pela tela interna (17/12/2026): manda o seller_id
+  // em toda chamada e não mexe em vencimento "a chegar" (inbound não conferido).
+  staffEdit?: boolean;
   initialSearch?: string;
 }) {
+  const readSid = (readOnly || staffEdit) ? sellerId : undefined;
+  const writeSid = staffEdit ? sellerId : undefined;
   const qc = useQueryClient();
   const [view, setView] = useState<View>('date');
   const [sitFilter, setSitFilter] = useState<Situation | ''>('');
@@ -423,7 +429,7 @@ export default function SellerExpiryTab({ sellerId, readOnly = false, initialSea
   const linesQ = useQuery(
     ['expiry-lines', sellerId, sitFilter, includeAChegar, search],
     () => expiryApi.listLines({
-      seller_id: readOnly ? sellerId : undefined,
+      seller_id: readSid,
       situation_filter: sitFilter || undefined,
       include_a_chegar: includeAChegar,
       search: search || undefined,
@@ -434,14 +440,14 @@ export default function SellerExpiryTab({ sellerId, readOnly = false, initialSea
 
   const configQ = useQuery(
     ['expiry-alert-config', sellerId],
-    () => expiryApi.alertConfig(readOnly ? sellerId : undefined).then(r => r.data),
+    () => expiryApi.alertConfig(readSid).then(r => r.data),
     { enabled: !!sellerId },
   );
   const config: ExpiryAlertConfig = configQ.data || { default_days: 30, overrides: [] };
 
   const disposalsQ = useQuery(
     ['expiry-disposals', sellerId],
-    () => expiryApi.listDisposals({ seller_id: readOnly ? sellerId : undefined }).then(r => r.data),
+    () => expiryApi.listDisposals({ seller_id: readSid }).then(r => r.data),
     { enabled: !!sellerId },
   );
   const disposals: ExpiryDisposal[] = disposalsQ.data || [];
@@ -455,7 +461,7 @@ export default function SellerExpiryTab({ sellerId, readOnly = false, initialSea
     () => expiryApi.createLine({
       sku: newSku.trim(), expiry_date_text: newDate.trim(), quantity: newQty,
       lot_name: newLot.trim() || undefined,
-    }),
+    }, writeSid),
     {
       onSuccess: () => {
         toast.success('Vencimento adicionado');
@@ -470,7 +476,7 @@ export default function SellerExpiryTab({ sellerId, readOnly = false, initialSea
     (data: { id: number; expiry_date_text?: string; quantity?: number; lot_name?: string }) =>
       expiryApi.updateLine(data.id, {
         expiry_date_text: data.expiry_date_text, quantity: data.quantity, lot_name: data.lot_name,
-      }),
+      }, writeSid),
     {
       onSuccess: () => {
         toast.success('Linha atualizada');
@@ -482,7 +488,7 @@ export default function SellerExpiryTab({ sellerId, readOnly = false, initialSea
   );
 
   const deleteLine = useMutation(
-    (id: number) => expiryApi.deleteLine(id),
+    (id: number) => expiryApi.deleteLine(id, writeSid),
     {
       onSuccess: () => { toast.success('Linha removida'); invalidateAll(); },
       onError: (err: any) => { toast.error(err?.response?.data?.detail || 'Falha ao remover.'); },
@@ -490,7 +496,7 @@ export default function SellerExpiryTab({ sellerId, readOnly = false, initialSea
   );
 
   const cancelDisposal = useMutation(
-    (id: number) => expiryApi.cancelDisposal(id),
+    (id: number) => expiryApi.cancelDisposal(id, writeSid),
     {
       onSuccess: () => { toast.success('Pedido cancelado'); invalidateAll(); },
       onError: (err: any) => { toast.error(err?.response?.data?.detail || 'Falha ao cancelar.'); },
@@ -584,7 +590,7 @@ export default function SellerExpiryTab({ sellerId, readOnly = false, initialSea
           className="px-3 py-1.5 text-sm rounded-lg border border-line text-t2 flex items-center gap-1.5"
           onClick={() =>
             expiryApi.exportXlsx({
-              seller_id: readOnly ? sellerId : undefined,
+              seller_id: readSid,
               situation_filter: sitFilter || undefined,
               include_a_chegar: includeAChegar,
               search: search || undefined,
@@ -617,6 +623,7 @@ export default function SellerExpiryTab({ sellerId, readOnly = false, initialSea
       {!readOnly && showConfig && (
         <AlertConfigPanel
           config={config}
+          writeSellerId={writeSid}
           onChanged={() => qc.invalidateQueries(['expiry-alert-config', sellerId])}
         />
       )}
@@ -682,6 +689,7 @@ export default function SellerExpiryTab({ sellerId, readOnly = false, initialSea
         <LinesList
           lines={lines}
           readOnly={readOnly}
+          lockAChegar={staffEdit}
           editingId={editingId}
           editQty={editQty}
           editDate={editDate}
@@ -720,6 +728,7 @@ export default function SellerExpiryTab({ sellerId, readOnly = false, initialSea
               <LinesList
                 lines={items}
                 readOnly={readOnly}
+                lockAChegar={staffEdit}
                 compact
                 editingId={editingId}
                 editQty={editQty}
@@ -765,6 +774,7 @@ export default function SellerExpiryTab({ sellerId, readOnly = false, initialSea
           line={disposalFor}
           onClose={() => setDisposalFor(null)}
           onCreated={invalidateAll}
+          writeSellerId={writeSid}
         />
       )}
     </div>
@@ -777,13 +787,14 @@ export default function SellerExpiryTab({ sellerId, readOnly = false, initialSea
 // ─────────────────────────────────────────────────────────────────────
 
 function LinesList({
-  lines, readOnly, compact,
+  lines, readOnly, compact, lockAChegar = false,
   editingId, editQty, editDate, editLot,
   onEditStart, onEditQty, onEditDate, onEditLot, onEditCancel, onEditSave,
   onDelete, onDispose,
 }: {
   lines: ExpiryLine[];
   readOnly: boolean;
+  lockAChegar?: boolean;
   compact?: boolean;
   editingId: number | null;
   editQty: number;
@@ -818,7 +829,8 @@ function LinesList({
         )}
         <tbody>
           {lines.map((l) => {
-            const isEditing = editingId === l.id && !readOnly;
+            const locked = lockAChegar && l.state === 'a_chegar';
+            const isEditing = editingId === l.id && !readOnly && !locked;
             return (
               <tr key={l.id} className="border-b border-line/60 hover:bg-surface-2/40">
                 {!compact && <td className="py-1.5 px-3 font-mono text-t1">{l.sku}</td>}
@@ -900,7 +912,9 @@ function LinesList({
                         onClick={onEditCancel}
                       >Cancelar</button>
                     </>
-                  ) : readOnly ? null : (
+                  ) : readOnly ? null : locked ? (
+                    <span className="text-xs text-t4" title="Carga ainda não conferida — só o seller altera">Aguardando conferência</span>
+                  ) : (
                     <>
                       <button
                         className="text-t4 hover:text-t2 mr-2"

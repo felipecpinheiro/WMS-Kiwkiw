@@ -1645,24 +1645,28 @@ export const expiryApi = {
   }) =>
     api.get<ExpiryLine[]>('/vencimentos/lines', { params }),
 
-  createLine: (data: { sku: string; expiry_date_text: string; quantity: number; lot_name?: string }) =>
-    api.post<ExpiryLine>('/vencimentos/lines', data),
+  // `sellerId` só para admin/gerente (17/12/2026); o seller não manda — vale o do token.
+  createLine: (data: { sku: string; expiry_date_text: string; quantity: number; lot_name?: string }, sellerId?: number) =>
+    api.post<ExpiryLine>('/vencimentos/lines', data, { params: sellerId ? { seller_id: sellerId } : undefined }),
 
-  updateLine: (id: number, data: { expiry_date_text?: string; quantity?: number; lot_name?: string }) =>
-    api.put<ExpiryLine>(`/vencimentos/lines/${id}`, data),
+  updateLine: (id: number, data: { expiry_date_text?: string; quantity?: number; lot_name?: string }, sellerId?: number) =>
+    api.put<ExpiryLine>(`/vencimentos/lines/${id}`, data, { params: sellerId ? { seller_id: sellerId } : undefined }),
 
-  deleteLine: (id: number) => api.delete(`/vencimentos/lines/${id}`),
+  deleteLine: (id: number, sellerId?: number) =>
+    api.delete(`/vencimentos/lines/${id}`, { params: sellerId ? { seller_id: sellerId } : undefined }),
 
   alertConfig: (sellerId?: number) =>
     api.get<ExpiryAlertConfig>('/vencimentos/alert-config', {
       params: sellerId ? { seller_id: sellerId } : undefined,
     }),
 
-  putAlertConfig: (defaultDays: number) =>
-    api.put<ExpiryAlertConfig>('/vencimentos/alert-config', { default_days: defaultDays }),
+  putAlertConfig: (defaultDays: number, sellerId?: number) =>
+    api.put<ExpiryAlertConfig>('/vencimentos/alert-config', { default_days: defaultDays },
+      { params: sellerId ? { seller_id: sellerId } : undefined }),
 
-  putAlertOverride: (sku: string, days: number | null) =>
-    api.put<ExpiryAlertConfig>('/vencimentos/alert-config/sku', { sku, days }),
+  putAlertOverride: (sku: string, days: number | null, sellerId?: number) =>
+    api.put<ExpiryAlertConfig>('/vencimentos/alert-config/sku', { sku, days },
+      { params: sellerId ? { seller_id: sellerId } : undefined }),
 
   listDisposals: (params?: { seller_id?: number; status_filter?: string }) =>
     api.get<ExpiryDisposal[]>('/vencimentos/disposals', { params }),
@@ -1672,10 +1676,11 @@ export const expiryApi = {
     type: 'descarte' | 'retirada';
     qty: number;
     obs?: string;
-  }) =>
-    api.post<ExpiryDisposal>('/vencimentos/disposals', data),
+  }, sellerId?: number) =>
+    api.post<ExpiryDisposal>('/vencimentos/disposals', data, { params: sellerId ? { seller_id: sellerId } : undefined }),
 
-  cancelDisposal: (id: number) => api.delete(`/vencimentos/disposals/${id}`),
+  cancelDisposal: (id: number, sellerId?: number) =>
+    api.delete(`/vencimentos/disposals/${id}`, { params: sellerId ? { seller_id: sellerId } : undefined }),
 
   fulfillDisposal: (id: number, launchStock = false) =>
     api.post<ExpiryDisposal>(`/vencimentos/disposals/${id}/fulfill`, null, {

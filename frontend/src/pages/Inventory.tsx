@@ -3055,8 +3055,13 @@ function InventoryExpiryTab({ sellerId, focusDisposalId, focusNoticeId, focusSku
 
   return (
     <div className="space-y-6">
-      {/* Lista de linhas em modo somente-leitura (reusa SellerExpiryTab) */}
-      <SellerExpiryTab sellerId={sellerId} readOnly initialSearch={focusSku || ''} />
+      {/* Lista de vencimentos (reusa SellerExpiryTab): admin/gerente editam (17/12/2026), operador só lê */}
+      <SellerExpiryTab
+        sellerId={sellerId}
+        readOnly={!canFulfill}
+        staffEdit={canFulfill}
+        initialSearch={focusSku || ''}
+      />
 
       {/* Bloco de atendimento interno (manager/admin) */}
       {canFulfill && (

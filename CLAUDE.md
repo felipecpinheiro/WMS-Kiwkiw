@@ -24,6 +24,31 @@ Este projeto está em fase de testes ativos com pessoas reais. Qualquer mudança
 
 ---
 
+## Mudanças Recentes — 18/12/2026 — Portal do Seller: Meu Estoque com 3 visões + aba "SKUs não bipados" escondida
+
+**Commits na branch `claude/modest-hopper-b69r64`, fora da `main`** (aguarda o dono). Só `SellerPortal.tsx` e
+`SellerExpiry.tsx`. **Sem servidor, tabela ou migração.** A tela interna de Estoque **não mudou**.
+
+| Ponto | Regra |
+|---|---|
+| SKUs não bipados | Aba **escondida** do portal (cliente e admin). Servidor, eventos e regra de conclusão seguem ativos; `SellerUnscanned.tsx` fica no projeto. O asterisco de Meus Pedidos continua |
+| Menu | Saíram "Movimentações" e "Lotes e Validades". "Meu Estoque" tem 3 botões (visual da tela interna): **Posição de Estoque** (padrão), **Movimentações**, **Vencimentos** (`stockView`) |
+| Busca e filtros | Campo de busca sempre na mesma posição; Posição e Movimentações dividem o estado, Vencimentos guarda o seu (busca e ordem não se cruzam). Cada visão guarda seus filtros e ordem ao trocar de botão |
+| Ponto vermelho | Em Meu Estoque, Vencimentos e Por Data: existe lote **vencido** (`ativo`) **sem** pedido de descarte/retirada não cancelado. Pedido **parcial já conta** como destinado (decisão do dono). Lotes em aviso não contam mais |
+| Vencimentos | Abas **Por SKU** (padrão) · Por Data · Descartes / Retiradas; "Configurar aviso" no canto direito |
+| Por SKU | Todos os SKUs da Posição (mesma ordem padrão, ordenação própria). Qtd em estoque = saldo de **hoje** (`stock_today ?? current_stock`). Próx. vencimento = vencido sem destino, senão o próximo; "a chegar" não conta; mesma data soma. Setinha abre os lotes (inclui "a chegar" com selo; vencido já destinado fica só em Por Data). Clique na linha abre modal (editar/apagar/novo lote) |
+| Por Data | Tabela "Precisam de ação" no topo com o botão Descarte/retirada (só ali); a lista de baixo igual, sem o botão |
+| Login | `ExpiryLoginModal` abre Meu Estoque → Vencimentos |
+
+| Situação | Armadilha | Como evitar |
+|---|---|---|
+| Mexer em `SellerExpiryTab` | A tela interna de Estoque usa o mesmo componente | O layout novo só vale com `portal`; sem a prop, o comportamento é o antigo |
+
+**Testes:** `tsc` e `vite build` ok; tela conferida (claro, computador, como seller) com banco SQLite descartável,
+incluindo o ponto sumindo após pedir descarte. **Não testado:** celular, tema escuro.
+
+---
+
 ## Mudanças Recentes — 14/12/2026 (2ª leva) — Caixas próprias "B2B 1" e "B2B 2"
 
 Duas chaves novas no fim de `CANONICAL_BOXES` (agora **20**) e de `PROPRIO_BOXES` (agora **8**), em `billing_calc.py` e

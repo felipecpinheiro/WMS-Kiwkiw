@@ -101,6 +101,9 @@ export interface DashboardChecks {
 
 export interface DashboardStats {
   today: string;
+  date_from?: string;
+  date_to?: string;
+  is_range?: boolean;
   total_orders_today: number;
   orders_completed: number;
   orders_pending: number;
@@ -508,7 +511,7 @@ export const authApi = {
 // ============================================================
 
 export const dashboardApi = {
-  master: (params?: { target_date?: string; unit_id?: number }) =>
+  master: (params?: { target_date?: string; date_from?: string; date_to?: string; unit_id?: number }) =>
     api.get<DashboardStats>('/dashboard/master', { params }),
   seller: (params?: { date_from?: string; date_to?: string; seller_id?: number }) =>
     api.get('/dashboard/seller', { params }),

@@ -29,14 +29,26 @@ router = APIRouter(prefix="/dashboard", tags=["Dashboard"])
 
 # ─── Helpers ─────────────────────────────────────────────────────
 
-def _imported_on(target: date):
-    """Expressão SQL: DATE(imported_at) == target. Compatível SQLite/PG."""
-    return func.date(models.Order.imported_at) == target
+def _imported_on(d_from: date, d_to: Optional[date] = None):
+    """Expressão SQL: DATE(imported_at) entre d_from e d_to (inclusive).
+    Sem d_to = um dia só. Compatível SQLite/PG."""
+    if d_to is None or d_to == d_from:
+        return func.date(models.Order.imported_at) == d_from
+    return func.date(models.Order.imported_at).between(d_from, d_to)
 
 
-def _session_created_on(target: date):
-    """Expressão SQL para sessões criadas na data alvo."""
-    return func.date(models.PickingSession.created_at) == target
+def _session_created_on(d_from: date, d_to: Optional[date] = None):
+    """Expressão SQL para sessões criadas no dia/período alvo."""
+    if d_to is None or d_to == d_from:
+        return func.date(models.PickingSession.created_at) == d_from
+    return func.date(models.PickingSession.created_at).between(d_from, d_to)
+
+
+def _scan_on(d_from: date, d_to: date):
+    """Expressão SQL para bipagens no dia/período alvo."""
+    if d_to == d_from:
+        return func.date(models.ScanningLog.timestamp) == d_from
+    return func.date(models.ScanningLog.timestamp).between(d_from, d_to)
 
 
 def _saida_only():
@@ -147,18 +159,31 @@ def debug_state(
 @router.get("/master", response_model=schemas.DashboardStats)
 def master_dashboard(
     target_date: Optional[date] = None,
+    date_from: Optional[date] = None,
+    date_to: Optional[date] = None,
     unit_id: Optional[int] = None,
     current_user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     """
     Cockpit gerencial. Mostra o que foi importado no dia `target_date`
-    (default = hoje). Pode filtrar por unidade.
+    (default = hoje) ou no período `date_from`..`date_to` (18/12/2026: tudo
+    soma o período; com mais de um dia, as checagens P6/P8/P10/P12 e
+    "Uploads do Dia" não são calculadas — decisão do dono). Pode filtrar por
+    unidade.
     Manager: vê todas as unidades, igual admin (decisão de 09/09/2026). O
     seletor do topo ganhou a opção "Todas"; escolhendo uma unidade específica,
     o gerente vê a unidade inteira, não só os sellers que atende.
     """
-    target = target_date or today_brasilia()
+    if date_from or date_to:
+        d_from = date_from or date_to
+        d_to = date_to or date_from
+        if d_from > d_to:
+            d_from, d_to = d_to, d_from
+    else:
+        d_from = d_to = target_date or today_brasilia()
+    target = d_from
+    is_range = d_from != d_to
     user_role = current_user.role.value if hasattr(current_user.role, "value") else current_user.role
 
     # ── Filtro automático por sellers do gerente: DESATIVADO em 09/09/2026 ─
@@ -175,7 +200,7 @@ def master_dashboard(
     # do cancelado (ver CLAUDE.md → "Seller inativo — onde pode e onde não pode aparecer").
     active_sellers = db.query(models.Seller.id).filter(models.Seller.active == True).scalar_subquery()
     base_filter = [
-        _imported_on(target),
+        _imported_on(d_from, d_to),
         models.Order.status != models.OrderStatus.CANCELLED,
         models.Order.status != models.OrderStatus.INACTIVE,
         models.Order.seller_id.in_(active_sellers),
@@ -216,7 +241,7 @@ def master_dashboard(
     # nesses cards — de propósito, de TODAS as unidades, ignorando o filtro de
     # unidade selecionado no topo do Dashboard.
     scanning_sessions = db.query(models.PickingSession).filter(
-        _session_created_on(target),
+        _session_created_on(d_from, d_to),
     ).options(
         joinedload(models.PickingSession.orders).joinedload(models.Order.seller)
     ).all()
@@ -250,7 +275,7 @@ def master_dashboard(
     # fez o upload, não a dos sellers de dentro do arquivo). Quando há unidade
     # selecionada, restringe às sessões que têm pedido de algum seller real
     # daquela unidade.
-    session_filter = [_session_created_on(target)]
+    session_filter = [_session_created_on(d_from, d_to)]
     if unit_id:
         sessions_with_unit_orders = db.query(models.Order.session_id).filter(
             models.Order.status != models.OrderStatus.CANCELLED,
@@ -285,7 +310,7 @@ def master_dashboard(
         ).scalar_subquery()
 
         unit_filter = [
-            _imported_on(target),
+            _imported_on(d_from, d_to),
             models.Order.status != models.OrderStatus.CANCELLED,
             models.Order.status != models.OrderStatus.INACTIVE,
             models.Order.seller_id.in_(sellers_of_unit),
@@ -337,9 +362,13 @@ def master_dashboard(
     ]
 
     # ── Scans recentes (últimas 2 horas, independente do target_date) ──
-    two_hours_ago = now_brasilia() - timedelta(hours=2)
+    # Com período de mais de um dia (18/12/2026): os 10 últimos DENTRO do período.
+    recent_time_filter = (
+        _scan_on(d_from, d_to) if is_range
+        else models.ScanningLog.timestamp >= now_brasilia() - timedelta(hours=2)
+    )
     recent_logs = db.query(models.ScanningLog).filter(
-        models.ScanningLog.timestamp >= two_hours_ago,
+        recent_time_filter,
         models.ScanningLog.is_error == False,
         # Marcadores de pausa/retomada e de interrupção não são bipagem — o
         # painel mostra o que foi conferido, não eventos de controle.
@@ -401,11 +430,13 @@ def master_dashboard(
     # checagens ficariam vermelhas para sempre, sem nada a fazer para resolver.
     saida_session_only = models.PickingSession.file_type != models.FileType.IMPORT
 
-    if unit_id:
+    if is_range:
+        last_session = None
+    elif unit_id:
         last_session_id = db.query(models.Order.session_id).join(
             models.PickingSession, models.PickingSession.id == models.Order.session_id
         ).filter(
-            _session_created_on(target),
+            _session_created_on(d_from, d_to),
             saida_session_only,
             models.Order.status != models.OrderStatus.CANCELLED,
             models.Order.status != models.OrderStatus.INACTIVE,
@@ -417,7 +448,7 @@ def master_dashboard(
         )
     else:
         last_session = db.query(models.PickingSession).filter(
-            _session_created_on(target),
+            _session_created_on(d_from, d_to),
             saida_session_only,
         ).order_by(models.PickingSession.id.desc()).first()
 
@@ -439,7 +470,7 @@ def master_dashboard(
     # Agora: mesma condição (NULL ou string vazia) direto no banco — 1 contagem, e só
     # busca as linhas para exibir se houver alguma faltando.
     orders_no_carrier = []
-    if cfg_transportadora:
+    if cfg_transportadora and not is_range:
         no_carrier_filter = (models.Order.carrier == None) | (models.Order.carrier == "")
         missing_carrier_count = db.query(func.count(models.Order.id)).filter(
             *base_filter, no_carrier_filter,
@@ -480,7 +511,7 @@ def master_dashboard(
     # skus, usa o índice uq_seller_sku). seller_name vem de sellers_rows (já
     # consultado acima), sem query extra.
     missing_products = []
-    if cfg_produtos:
+    if cfg_produtos and not is_range:
         pairs_today = db.query(
             models.Order.seller_id,
             models.OrderItem.sku,
@@ -524,6 +555,10 @@ def master_dashboard(
     ]
     checks["all_ok"] = all(enabled_results) if enabled_results else True
     checks["checks_enabled"] = checks_enabled
+    if is_range:
+        # Checagens só valem para um dia (decisão de 18/12/2026).
+        checks.update({"transport": None, "separation": None, "planning": None,
+                       "stock": None, "products_registered": None, "all_ok": True})
 
     # ── Sellers ativos SEM pedidos hoje ─────────────────────
     # Para gerente: só mostra os sellers que ele gerencia sem pedidos
@@ -544,7 +579,8 @@ def master_dashboard(
     ]
 
     # ── Histórico de sessões/uploads do dia ──────────────────
-    sessions_today_raw = db.query(models.PickingSession).filter(
+    # Com período de mais de um dia a lista não é exibida (decisão de 18/12/2026).
+    sessions_today_raw = [] if is_range else db.query(models.PickingSession).filter(
         *session_filter
     ).order_by(models.PickingSession.created_at.desc()).all()
 
@@ -600,7 +636,7 @@ def master_dashboard(
     ).outerjoin(
         models.ScanningLog,
         (models.ScanningLog.operator_id == models.User.id) &
-        (func.date(models.ScanningLog.timestamp) == target),
+        (_scan_on(d_from, d_to)),
     ).filter(
         models.User.role == "operator",
         models.User.active == True,
@@ -615,7 +651,7 @@ def master_dashboard(
     ).join(
         models.Order, models.Order.id == models.ScanningLog.order_id
     ).filter(
-        func.date(models.ScanningLog.timestamp) == target,
+        _scan_on(d_from, d_to),
         models.Order.status.in_([models.OrderStatus.COMPLETED, models.OrderStatus.INTERRUPTED]),
         *([models.Order.unit_id == unit_id] if unit_id else []),
     ).group_by(models.ScanningLog.operator_id).all()
@@ -637,7 +673,7 @@ def master_dashboard(
         *base_filter,
         ~models.Order.id.in_(
             db.query(models.ScanningLog.order_id).filter(
-                func.date(models.ScanningLog.timestamp) == target
+                _scan_on(d_from, d_to)
             )
         ),
     ).scalar() or 0
@@ -646,6 +682,9 @@ def master_dashboard(
 
     return schemas.DashboardStats(
         today=target,
+        date_from=d_from,
+        date_to=d_to,
+        is_range=is_range,
         total_orders_today=total,
         orders_completed=completed,
         orders_pending=pending,

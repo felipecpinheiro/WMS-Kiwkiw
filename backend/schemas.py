@@ -645,6 +645,9 @@ class StockPositionResponse(BaseModel):
 class DashboardStats(BaseModel):
     """Dados para o cockpit gerencial do dia."""
     today: date
+    date_from: Optional[date] = None
+    date_to: Optional[date] = None
+    is_range: bool = False
     total_orders_today: int
     orders_completed: int
     orders_pending: int

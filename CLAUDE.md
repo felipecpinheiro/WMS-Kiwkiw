@@ -24,6 +24,20 @@ Este projeto está em fase de testes ativos com pessoas reais. Qualquer mudança
 
 ---
 
+## Mudanças Recentes — 18/12/2026 — Período no Dashboard Master
+
+**Sem commit e sem push.** Só `routers/dashboard.py`, `schemas.py`, `api.ts` e `Dashboard.tsx`. Sem tabela ou migração.
+
+| Ponto | Regra |
+|---|---|
+| Tela | Atalhos **Hoje** (sempre abre nele, não guarda a escolha), **Ontem**, **7 dias**, **Outro período** (De/Até). Sem limite de dias |
+| Servidor | `GET /dashboard/master?date_from&date_to` (invertidas são trocadas). Sem eles, `target_date` como antes. Resposta ganhou `date_from`, `date_to`, `is_range` |
+| Mais de um dia | KPIs, sellers, Em Bipagem, Por Unidade e produtividade **somam o período**. Checagens P6/P8/P10/P12 **não são calculadas** (vêm `None`, bloco some) e "Uploads do Dia" vem vazio. Scans Recentes = 10 últimos **do período** (com um dia, últimas 2 h, como antes) |
+
+**Testes:** SQLite e PostgreSQL descartáveis (um dia igual a antes, período = soma, datas invertidas, checagens e uploads vazios no período); `tsc` ok. **Não testado:** a tela no navegador.
+
+---
+
 ## Mudanças Recentes — 14/12/2026 (2ª leva) — Caixas próprias "B2B 1" e "B2B 2"
 
 Duas chaves novas no fim de `CANONICAL_BOXES` (agora **20**) e de `PROPRIO_BOXES` (agora **8**), em `billing_calc.py` e

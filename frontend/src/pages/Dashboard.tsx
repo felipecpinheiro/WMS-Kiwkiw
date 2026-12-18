@@ -795,11 +795,28 @@ function PendingDiscontinuedModal({ orders, isAdmin, onClose, onReverted, onCanc
   );
 }
 
+type DashPeriod = 'hoje' | 'ontem' | '7dias' | 'outro';
+
+/** Soma dias a uma data AAAA-MM-DD sem misturar fuso (UTC de ponta a ponta). */
+function shiftDays(iso: string, days: number) {
+  const d = new Date(`${iso}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+/** AAAA-MM-DD → dd/mm/aaaa, cortando a string (nunca passa por Date). */
+function fmtBr(iso: string) {
+  return `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
+}
+
 export default function DashboardPage() {
   const navigate = useNavigate();
   const qc = useQueryClient();
-  // Data alvo do cockpit — default hoje (Brasília), mas usuário pode escolher dias anteriores
-  const [targetDate, setTargetDate] = useState(todayBrasiliaStr);
+  // Período do cockpit (18/12/2026): sempre abre em "Hoje" (não guarda a escolha).
+  // Guarda o NOME do atalho e calcula as datas a cada render.
+  const [period, setPeriod] = useState<DashPeriod>('hoje');
+  const [customFrom, setCustomFrom] = useState(todayBrasiliaStr);
+  const [customTo, setCustomTo] = useState(todayBrasiliaStr);
   const [uploading, setUploading] = useState(false);
   // Progresso do import em andamento (polling leve — ver runImport). null = sem dado ainda.
   const [importProgress, setImportProgress] = useState<{ processed: number; total: number } | null>(null);
@@ -810,7 +827,16 @@ export default function DashboardPage() {
   const chartColors = useChartColors();
   const [checksExpanded, setChecksExpanded] = useState(false);
   const todayStr = todayBrasiliaStr();
-  const isToday = targetDate === todayStr;
+  const [rawFrom, rawTo] =
+    period === 'hoje' ? [todayStr, todayStr] :
+    period === 'ontem' ? [shiftDays(todayStr, -1), shiftDays(todayStr, -1)] :
+    period === '7dias' ? [shiftDays(todayStr, -6), todayStr] :
+    [customFrom || todayStr, customTo || customFrom || todayStr];
+  const [dateFrom, dateTo] = rawFrom <= rawTo ? [rawFrom, rawTo] : [rawTo, rawFrom];
+  // Mantido para as invalidações de cache já existentes (prefixo da chave).
+  const targetDate = dateFrom;
+  const isRange = dateFrom !== dateTo;
+  const isToday = !isRange && dateFrom === todayStr;
 
   // Modal de upload com opções de nível de arquivo (entrada/saída, faturamento)
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
@@ -890,9 +916,10 @@ export default function DashboardPage() {
   );
 
   const { data, isLoading, refetch } = useQuery(
-    ['dashboard', targetDate, activeUnitId],
+    ['dashboard', dateFrom, dateTo, activeUnitId],
     () => dashboardApi.master({
-      target_date: targetDate,
+      date_from: dateFrom,
+      date_to: dateTo,
       unit_id: activeUnitId,
     }).then(r => r.data),
     // Atualiza a cada 1 minuto normalmente; enquanto há import em andamento,
@@ -1631,8 +1658,10 @@ export default function DashboardPage() {
         <div>
           <h1 className="text-xl font-bold text-t1">Dashboard Master</h1>
           <p className="text-sm text-t3 mt-0.5">
-            {format(new Date(targetDate + 'T12:00:00'), "EEEE, dd 'de' MMMM 'de' yyyy", { locale: ptBR })}
-            {isToday ? ' · Atualiza a cada 60s' : ' · Visualizando histórico'}
+            {isRange
+              ? `${fmtBr(dateFrom)} a ${fmtBr(dateTo)}`
+              : format(new Date(targetDate + 'T12:00:00'), "EEEE, dd 'de' MMMM 'de' yyyy", { locale: ptBR })}
+            {isToday ? ' · Atualiza a cada 60s' : isRange ? ' · Soma do período' : ' · Visualizando histórico'}
           </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
@@ -1653,34 +1682,43 @@ export default function DashboardPage() {
             </div>
           )}
 
-          {/* Seletor de data */}
-          <div className="flex items-center gap-1 px-2 py-1.5 bg-surface border border-line rounded-lg">
-            <input
-              type="date"
-              value={targetDate}
-              max={todayStr}
-              onChange={(e) => setTargetDate(e.target.value || todayStr)}
-              className="text-sm text-t2 bg-transparent focus:outline-none"
-              title="Selecione a data (pelo dia do upload)"
-            />
-            {!isToday && (
+          {/* Seletor de período (18/12/2026) */}
+          <div className="flex items-center gap-1 px-2 py-1.5 bg-surface border border-line rounded-lg flex-wrap">
+            {([['hoje', 'Hoje'], ['ontem', 'Ontem'], ['7dias', '7 dias'], ['outro', 'Outro período']] as [DashPeriod, string][]).map(([k, label]) => (
               <button
-                onClick={() => setTargetDate(todayStr)}
-                className="text-xs px-2 py-0.5 text-violet-400 hover:bg-violet-900/25 rounded"
-                title="Voltar para hoje"
+                key={k}
+                onClick={() => {
+                  if (k === 'outro' && period !== 'outro') { setCustomFrom(dateFrom); setCustomTo(dateTo); }
+                  setPeriod(k);
+                }}
+                className={`text-xs px-2 py-0.5 rounded transition ${period === k ? 'bg-violet-600 text-white' : 'text-t2 hover:bg-violet-900/25'}`}
               >
-                Hoje
+                {label}
               </button>
+            ))}
+            {period === 'outro' && (
+              <>
+                <span className="text-xs text-t3 ml-1">De</span>
+                <input
+                  type="date"
+                  value={customFrom}
+                  max={todayStr}
+                  onChange={(e) => setCustomFrom(e.target.value || todayStr)}
+                  className="text-sm text-t2 bg-transparent focus:outline-none"
+                  title="Data inicial (pelo dia do upload)"
+                />
+                <span className="text-xs text-t3">Até</span>
+                <input
+                  type="date"
+                  value={customTo}
+                  max={todayStr}
+                  onChange={(e) => setCustomTo(e.target.value || todayStr)}
+                  className="text-sm text-t2 bg-transparent focus:outline-none"
+                  title="Data final (pelo dia do upload)"
+                />
+              </>
             )}
           </div>
-
-          <button
-            onClick={() => refetch()}
-            className="flex items-center gap-1.5 px-3 py-2 text-sm text-t3 hover:text-t1 bg-surface border border-line rounded-lg transition"
-          >
-            <RefreshCw size={14} />
-            Atualizar
-          </button>
 
           {/* Upload de Excel — só permitido no dia de hoje */}
           <label className={`flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-t1 bg-violet-600 hover:bg-violet-500 rounded-lg cursor-pointer transition ${uploading || !isToday ? 'opacity-60 cursor-not-allowed' : ''}`}>
@@ -1707,7 +1745,7 @@ export default function DashboardPage() {
         <div className="bg-surface rounded-xl border border-dashed border-line p-12 text-center">
           <Package size={44} className="text-t5 mx-auto mb-3" />
           <p className="text-t3 text-sm font-medium">
-            Nenhum pedido importado {isToday ? 'hoje' : 'nessa data'}
+            Nenhum pedido importado {isToday ? 'hoje' : isRange ? 'nesse período' : 'nessa data'}
           </p>
           {isToday && (
             <p className="text-t5 text-xs mt-1">
@@ -1722,7 +1760,7 @@ export default function DashboardPage() {
               acharia que o upload não entrou. */}
           {stats.total_orders_today === 0 && (
             <div className="bg-info-soft border border-info/25 rounded-xl px-4 py-3 text-sm text-info">
-              Nenhum pedido de <strong>saída</strong> {isToday ? 'hoje' : 'nessa data'} — os números
+              Nenhum pedido de <strong>saída</strong> {isToday ? 'hoje' : isRange ? 'nesse período' : 'nessa data'} — os números
               abaixo medem expedição. Os uploads de <strong>entrada</strong> aparecem em "Uploads do Dia"
               e são conferidos em Manuseios.
             </div>
@@ -1777,7 +1815,7 @@ export default function DashboardPage() {
           </div>
 
           {/* Checagens do dia */}
-          {stats.checks && (() => {
+          {stats.checks && !isRange && (() => {
             const checkList = [
               { label: 'Transportadora',       ok: !!stats.checks.transport },
               { label: 'PDF Separação',        ok: !!stats.checks.separation },
@@ -2054,7 +2092,7 @@ export default function DashboardPage() {
             <div className="bg-warn-soft border border-warn/20 rounded-xl p-4">
               <h2 className="text-sm font-semibold text-warn mb-2 flex items-center gap-2">
                 <AlertTriangle size={14} />
-                {stats.sellers_no_orders.length} seller(s) sem pedidos hoje
+                {stats.sellers_no_orders.length} seller(s) sem pedidos {isToday ? 'hoje' : isRange ? 'no período' : 'nessa data'}
               </h2>
               <div className="flex flex-wrap gap-2">
                 {stats.sellers_no_orders.map((s: any) => (

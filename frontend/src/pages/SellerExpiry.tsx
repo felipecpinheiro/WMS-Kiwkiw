@@ -14,12 +14,12 @@
  * Configuração de aviso (padrão + override por SKU) num painel colapsado.
  */
 
-import { useMemo, useState, useRef, useEffect } from 'react';
+import React, { useMemo, useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from 'react-query';
 import {
   AlertTriangle, Plus, Trash2, Pencil, X, Download, Settings as SettingsIcon,
-  Clock, PackageX, ListChecks, Check,
+  Clock, PackageX, ListChecks, Check, Search, ChevronRight, ChevronDown,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 
@@ -32,7 +32,7 @@ const inputCls =
 const inputStyle = { background: 'rgb(var(--surface-2))' };
 
 type Situation = 'vencido' | 'aviso' | 'ok';
-type View = 'date' | 'sku';
+type View = 'date' | 'sku' | 'disposals';
 
 const SIT_BADGE: Record<Situation, string> = {
   vencido: 'bg-bad text-white',
@@ -397,8 +397,18 @@ function AlertConfigPanel({ config, onChanged, writeSellerId }: { config: Expiry
 // Tela principal
 // ─────────────────────────────────────────────────────────────────────
 
-export default function SellerExpiryTab({ sellerId, readOnly = false, staffEdit = false, initialSearch = '' }: {
+export default function SellerExpiryTab({
+  sellerId, readOnly = false, staffEdit = false, initialSearch = '',
+  portal = false, portalSearch = '', onPortalSearch, stockRows = [],
+}: {
   sellerId: number;
+  // Portal do Seller (18/12/2026): layout novo dentro de "Meu Estoque" — abas
+  // Por SKU / Por Data / Descartes, busca comum vinda do portal e tabela por SKU
+  // montada sobre a Posição de Estoque. A tela interna NÃO passa isto e fica igual.
+  portal?: boolean;
+  portalSearch?: string;
+  onPortalSearch?: (s: string) => void;
+  stockRows?: any[];
   readOnly?: boolean;
   // Admin/gerente editando pela tela interna (17/12/2026): manda o seller_id
   // em toda chamada e não mexe em vencimento "a chegar" (inbound não conferido).
@@ -408,10 +418,14 @@ export default function SellerExpiryTab({ sellerId, readOnly = false, staffEdit 
   const readSid = (readOnly || staffEdit) ? sellerId : undefined;
   const writeSid = staffEdit ? sellerId : undefined;
   const qc = useQueryClient();
-  const [view, setView] = useState<View>('date');
+  const [view, setView] = useState<View>(portal ? 'sku' : 'date');
+  const [skuSit, setSkuSit] = useState<Situation | 'sem' | ''>('');
+  const [modalSku, setModalSku] = useState<string | null>(null);
   const [sitFilter, setSitFilter] = useState<Situation | ''>('');
   const [includeAChegar, setIncludeAChegar] = useState(true);
-  const [search, setSearch] = useState(initialSearch);
+  const [localSearch, setLocalSearch] = useState(initialSearch);
+  const search = portal ? portalSearch : localSearch;
+  const setSearch = portal ? (onPortalSearch || (() => {})) : setLocalSearch;
   const [disposalFor, setDisposalFor] = useState<ExpiryLine | null>(null);
   const [showConfig, setShowConfig] = useState(false);
   const [showAdd, setShowAdd] = useState(false);
@@ -452,10 +466,32 @@ export default function SellerExpiryTab({ sellerId, readOnly = false, staffEdit 
   );
   const disposals: ExpiryDisposal[] = disposalsQ.data || [];
 
+  // Portal: todas as linhas (com "a chegar"), sem filtro — base da visão Por SKU
+  // e da tabela "Precisam de ação". Filtros aplicados aqui na tela.
+  const allLinesQ = useQuery(
+    ['expiry-lines', sellerId, 'all'],
+    () => expiryApi.listLines({ seller_id: readSid, include_a_chegar: true }).then(r => r.data),
+    { enabled: !!sellerId && portal },
+  );
+  const allLines: ExpiryLine[] = allLinesQ.data || [];
+
   const invalidateAll = () => {
     qc.invalidateQueries(['expiry-lines', sellerId]);
     qc.invalidateQueries(['expiry-disposals', sellerId]);
+    qc.invalidateQueries(['seller-expiry-pending', sellerId]);
   };
+
+  // Lote "destinado" = tem pedido de descarte/retirada não cancelado (mesmo parcial).
+  const destinedIds = useMemo(
+    () => new Set(disposals.filter((d) => d.status !== 'cancelado').map((d) => d.expiry_line_id)),
+    [disposals],
+  );
+  const pendingAction = useMemo(
+    () => allLines
+      .filter((l) => l.state === 'ativo' && l.situation === 'vencido' && !destinedIds.has(l.id))
+      .sort((a, b) => a.expiry_date.localeCompare(b.expiry_date) || a.sku.localeCompare(b.sku)),
+    [allLines, destinedIds],
+  );
 
   const createLine = useMutation(
     () => expiryApi.createLine({
@@ -511,6 +547,228 @@ export default function SellerExpiryTab({ sellerId, readOnly = false, staffEdit 
   }, [lines]);
 
   const openDisposals = disposals.filter((d) => d.status === 'solicitado');
+
+  const editHandlers = {
+    editingId, editQty, editDate, editLot,
+    onEditStart: (l: ExpiryLine) => { setEditingId(l.id); setEditQty(l.qty_atual); setEditDate(fmtDate(l.expiry_date)); setEditLot(l.lot_name || ''); },
+    onEditQty: setEditQty,
+    onEditDate: setEditDate,
+    onEditLot: setEditLot,
+    onEditCancel: () => setEditingId(null),
+    onEditSave: (l: ExpiryLine) => {
+      const payload: { expiry_date_text?: string; quantity?: number; lot_name?: string } = {};
+      const originalDate = fmtDate(l.expiry_date);
+      if (editDate && editDate !== originalDate) payload.expiry_date_text = editDate;
+      if (editQty !== l.qty_atual) payload.quantity = editQty;
+      if (editLot.trim() !== (l.lot_name || '')) payload.lot_name = editLot.trim();
+      if (!payload.expiry_date_text && payload.quantity === undefined && payload.lot_name === undefined) {
+        setEditingId(null); return;
+      }
+      updateLine.mutate({ id: l.id, ...payload });
+    },
+    onDelete: (l: ExpiryLine) => {
+      if (confirm(`Remover a linha de ${l.sku} (${fmtDate(l.expiry_date)}, ${l.qty_atual} un)?`)) {
+        deleteLine.mutate(l.id);
+      }
+    },
+  };
+
+  // ── Portal do Seller (18/12/2026) ─────────────────────────────────────
+  if (portal) {
+    const segBtn = (on: boolean) =>
+      `relative px-3 py-1.5 text-sm ${on ? 'bg-violet-600 text-white' : 'text-t2 hover:bg-surface-2'}`;
+    return (
+      <div className="space-y-4">
+        {/* Busca comum às 3 visões de Meu Estoque (mesma posição) */}
+        <div className="flex gap-3 items-center flex-wrap">
+          <div className="relative flex-1 min-w-[160px]">
+            <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-t4" />
+            <input value={search} onChange={(e) => setSearch(e.target.value)}
+              placeholder="Buscar SKU, produto ou lote..."
+              type="search"
+              name="portal-expiry-search"
+              autoComplete="off"
+              data-lpignore="true"
+              data-1p-ignore
+              className="w-full pl-7 pr-3 py-2 border border-line rounded-lg text-sm bg-surface text-t1 outline-none focus:ring-2 focus:ring-violet-500" />
+          </div>
+          <button
+            type="button"
+            className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-all border border-line text-t3 hover:text-t1 hover:bg-surface-2 hover:border-line-strong"
+            onClick={() =>
+              expiryApi.exportXlsx({
+                seller_id: readSid,
+                situation_filter: view === 'date' ? (sitFilter || undefined) : undefined,
+                include_a_chegar: view === 'date' ? includeAChegar : true,
+                search: search || undefined,
+              }).catch(() => toast.error('Falha ao baixar Excel.'))
+            }
+          >
+            <Download size={14} /> Exportar Excel
+          </button>
+          {!readOnly && (
+            <button
+              type="button"
+              className="flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium bg-violet-600 text-white"
+              onClick={() => setShowAdd((v) => !v)}
+            >
+              <Plus size={14} /> Adicionar lote
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap gap-2 items-center justify-between">
+          <div className="flex rounded-lg overflow-hidden border border-line">
+            <button type="button" className={segBtn(view === 'sku')} onClick={() => setView('sku')}>Por SKU</button>
+            <button type="button" className={segBtn(view === 'date')} onClick={() => setView('date')}>
+              Por Data
+              {pendingAction.length > 0 && (
+                <span className="absolute top-1 right-1 w-2 h-2 rounded-full" style={{ background: 'rgb(var(--bad))' }} />
+              )}
+            </button>
+            <button type="button" className={segBtn(view === 'disposals')} onClick={() => setView('disposals')}>
+              Descartes / Retiradas
+            </button>
+          </div>
+          {!readOnly && (
+            <button
+              type="button"
+              className="px-3 py-1.5 text-sm rounded-lg border border-line text-t3 hover:text-t1 flex items-center gap-1.5"
+              onClick={() => setShowConfig((v) => !v)}
+            >
+              <SettingsIcon size={14} /> Configurar aviso
+            </button>
+          )}
+        </div>
+
+        {!readOnly && showConfig && (
+          <AlertConfigPanel
+            config={config}
+            writeSellerId={writeSid}
+            onChanged={() => qc.invalidateQueries(['expiry-alert-config', sellerId])}
+          />
+        )}
+
+        {!readOnly && showAdd && (
+          <NewLineForm
+            sellerId={sellerId}
+            newSku={newSku} setNewSku={setNewSku}
+            newLot={newLot} setNewLot={setNewLot}
+            newDate={newDate} setNewDate={setNewDate}
+            newQty={newQty} setNewQty={setNewQty}
+            busy={createLine.isLoading}
+            onSubmit={() => createLine.mutate()}
+          />
+        )}
+
+        {view === 'sku' && (
+          <>
+            <div className="flex gap-1 flex-wrap items-center">
+              <span className="text-[11px] font-semibold text-t4 uppercase tracking-wide mr-1">Situação</span>
+              {(['', 'vencido', 'aviso', 'ok', 'sem'] as const).map((s) => (
+                <button
+                  key={s || 'todos'}
+                  type="button"
+                  className={`px-2.5 py-1 text-xs rounded-full border ${
+                    skuSit === s ? 'bg-violet-600 text-white border-violet-600' : 'text-t3 border-line'
+                  }`}
+                  onClick={() => setSkuSit(s)}
+                >
+                  {s === '' ? 'Todas' : s === 'sem' ? 'Sem lote' : SIT_LABEL[s]}
+                </button>
+              ))}
+            </div>
+            {allLinesQ.isLoading ? (
+              <div className="text-t4 text-sm">Carregando…</div>
+            ) : (
+              <SkuExpiryTable
+                stockRows={stockRows}
+                lines={allLines}
+                destinedIds={destinedIds}
+                search={search}
+                sitFilter={skuSit}
+                onOpen={setModalSku}
+              />
+            )}
+          </>
+        )}
+
+        {view === 'date' && (
+          <>
+            {pendingAction.length > 0 && (
+              <PendingActionTable lines={pendingAction} readOnly={readOnly} onDispose={setDisposalFor} />
+            )}
+            <div className="flex flex-wrap gap-2 items-center">
+              <div className="flex gap-1 flex-wrap">
+                {(['', 'vencido', 'aviso', 'ok'] as const).map((s) => (
+                  <button
+                    key={s || 'todos'}
+                    type="button"
+                    className={`px-2.5 py-1 text-xs rounded-full border ${
+                      sitFilter === s ? 'bg-violet-600 text-white border-violet-600' : 'text-t3 border-line'
+                    }`}
+                    onClick={() => setSitFilter(s)}
+                  >
+                    {s === '' ? 'Todas' : SIT_LABEL[s]}
+                  </button>
+                ))}
+              </div>
+              <label className="flex items-center gap-1.5 text-xs text-t3 ml-2">
+                <input type="checkbox" checked={includeAChegar} onChange={(e) => setIncludeAChegar(e.target.checked)} />
+                Incluir "a chegar"
+              </label>
+            </div>
+            {linesQ.isLoading ? (
+              <div className="text-t4 text-sm">Carregando…</div>
+            ) : lines.length === 0 ? (
+              <EmptyState readOnly={readOnly} />
+            ) : (
+              <LinesList lines={lines} readOnly={readOnly} lockAChegar={staffEdit} hideDispose
+                {...editHandlers} onDispose={setDisposalFor} />
+            )}
+          </>
+        )}
+
+        {view === 'disposals' && (
+          disposals.length === 0 ? (
+            <div className="p-6 rounded-lg border border-dashed border-line text-center text-t4 text-sm">
+              Nenhum pedido de descarte ou retirada.
+            </div>
+          ) : (
+            <DisposalsPanel disposals={disposals} readOnly={readOnly} onCancel={(id) => cancelDisposal.mutate(id)} />
+          )
+        )}
+
+        {modalSku && (
+          <SkuLotsModal
+            sku={modalSku}
+            productName={
+              stockRows.find((r: any) => r.sku === modalSku)?.product_name
+              || allLines.find((l) => l.sku === modalSku)?.product_name || ''
+            }
+            stockQty={stockQtyOf(stockRows.find((r: any) => r.sku === modalSku))}
+            lines={allLines.filter((l) => l.sku === modalSku)
+              .sort((a, b) => a.expiry_date.localeCompare(b.expiry_date))}
+            readOnly={readOnly}
+            lockAChegar={staffEdit}
+            writeSellerId={writeSid}
+            editHandlers={editHandlers}
+            onSaved={invalidateAll}
+            onClose={() => { setModalSku(null); setEditingId(null); }}
+          />
+        )}
+
+        {disposalFor && (
+          <DisposalDialog
+            line={disposalFor}
+            onClose={() => setDisposalFor(null)}
+            onCreated={invalidateAll}
+            writeSellerId={writeSid}
+          />
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4">
@@ -787,7 +1045,7 @@ export default function SellerExpiryTab({ sellerId, readOnly = false, staffEdit 
 // ─────────────────────────────────────────────────────────────────────
 
 function LinesList({
-  lines, readOnly, compact, lockAChegar = false,
+  lines, readOnly, compact, lockAChegar = false, hideDispose = false, noSkuCols = false,
   editingId, editQty, editDate, editLot,
   onEditStart, onEditQty, onEditDate, onEditLot, onEditCancel, onEditSave,
   onDelete, onDispose,
@@ -796,6 +1054,10 @@ function LinesList({
   readOnly: boolean;
   lockAChegar?: boolean;
   compact?: boolean;
+  // Portal (18/12/2026): o descarte sai das linhas (fica só em "Precisam de ação")
+  // e o modal do SKU esconde as colunas SKU/Produto mantendo o cabeçalho.
+  hideDispose?: boolean;
+  noSkuCols?: boolean;
   editingId: number | null;
   editQty: number;
   editDate: string;
@@ -815,8 +1077,8 @@ function LinesList({
         {!compact && (
           <thead>
             <tr className="text-left text-t4 border-b border-line">
-              <th className="py-2 px-3">SKU</th>
-              <th className="py-2 px-3">Produto</th>
+              {!noSkuCols && <th className="py-2 px-3">SKU</th>}
+              {!noSkuCols && <th className="py-2 px-3">Produto</th>}
               <th className="py-2 px-3">Lote</th>
               <th className="py-2 px-3">Vencimento</th>
               <th className="py-2 px-3 text-right">Qtd</th>
@@ -833,8 +1095,8 @@ function LinesList({
             const isEditing = editingId === l.id && !readOnly && !locked;
             return (
               <tr key={l.id} className="border-b border-line/60 hover:bg-surface-2/40">
-                {!compact && <td className="py-1.5 px-3 font-mono text-t1">{l.sku}</td>}
-                {!compact && <td className="py-1.5 px-3 text-t2">{l.product_name || '—'}</td>}
+                {!compact && !noSkuCols && <td className="py-1.5 px-3 font-mono text-t1">{l.sku}</td>}
+                {!compact && !noSkuCols && <td className="py-1.5 px-3 text-t2">{l.product_name || '—'}</td>}
                 {compact && (
                   <td className="py-1.5 px-3 text-t4 italic">
                     {l.state === 'a_chegar' && <span className="mr-1">⏳</span>}
@@ -926,14 +1188,14 @@ function LinesList({
                         title="Remover"
                         onClick={() => onDelete(l)}
                       ><Trash2 size={14} /></button>
-                      <button
+                      {!hideDispose && <button
                         className="text-xs px-2 py-0.5 border border-line rounded hover:bg-surface-2 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent"
                         disabled={l.situation !== 'vencido'}
                         title={l.situation !== 'vencido'
                           ? 'Disponível somente após o vencimento'
                           : 'Pedir descarte ou retirada'}
                         onClick={() => onDispose(l)}
-                      ><PackageX size={12} className="inline mr-1"/>Descarte / retirada</button>
+                      ><PackageX size={12} className="inline mr-1"/>Descarte / retirada</button>}
                     </>
                   )}
                 </td>
@@ -1022,5 +1284,367 @@ function DisposalsPanel({
         </tbody>
       </table>
     </div>
+  );
+}
+
+
+
+// ─────────────────────────────────────────────────────────────────────
+// Portal do Seller (18/12/2026) — componentes da visão nova
+// ─────────────────────────────────────────────────────────────────────
+
+// Saldo de HOJE: com período escolhido na Posição, current_stock é o do período.
+function stockQtyOf(row: any): number | null {
+  if (!row) return null;
+  const v = row.stock_today ?? row.current_stock;
+  return typeof v === 'number' ? v : null;
+}
+
+const SIT_RANK: Record<Situation, number> = { vencido: 0, aviso: 1, ok: 2 };
+
+function NewLineForm({
+  sellerId, newSku, setNewSku, newLot, setNewLot, newDate, setNewDate, newQty, setNewQty, busy, onSubmit,
+}: {
+  sellerId: number;
+  newSku: string; setNewSku: (s: string) => void;
+  newLot: string; setNewLot: (s: string) => void;
+  newDate: string; setNewDate: (s: string) => void;
+  newQty: number; setNewQty: (n: number) => void;
+  busy: boolean; onSubmit: () => void;
+}) {
+  return (
+    <div className="p-3 rounded-lg border border-line" style={{ background: 'rgb(var(--surface))' }}>
+      <div className="grid grid-cols-1 sm:grid-cols-[1fr_150px_140px_120px_auto] gap-2 items-end">
+        <div>
+          <div className="text-xs text-t4 mb-0.5">SKU</div>
+          <SkuPicker sellerId={sellerId} value={newSku} onChange={setNewSku} />
+        </div>
+        <div>
+          <div className="text-xs text-t4 mb-0.5">Lote (opcional)</div>
+          <input type="text" value={newLot} maxLength={60} onChange={(e) => setNewLot(e.target.value)}
+            placeholder="L2501" className={inputCls} style={inputStyle} />
+        </div>
+        <div>
+          <div className="text-xs text-t4 mb-0.5">Vencimento (dd/mm/aaaa ou mm/aaaa)</div>
+          <input type="text" value={newDate} onChange={(e) => setNewDate(e.target.value)}
+            placeholder="15/03/2027" className={inputCls} style={inputStyle} />
+        </div>
+        <div>
+          <div className="text-xs text-t4 mb-0.5">Quantidade</div>
+          <input type="number" min={1} value={newQty}
+            onChange={(e) => setNewQty(Math.max(1, parseInt(e.target.value, 10) || 0))}
+            className={inputCls} style={inputStyle} />
+        </div>
+        <button type="button"
+          disabled={!newSku.trim() || !newDate.trim() || newQty < 1 || busy}
+          className="px-4 py-1.5 bg-violet-600 text-white rounded-lg text-sm disabled:opacity-50"
+          onClick={onSubmit}>
+          Adicionar
+        </button>
+      </div>
+    </div>
+  );
+}
+
+interface SkuRow {
+  sku: string;
+  product_name: string;
+  stock: number | null;
+  next_date: string | null;
+  next_qty: number | null;
+  situation: Situation | null;   // null = sem lote
+  lots: ExpiryLine[];            // linhas abertas pela setinha
+}
+
+type SkuSortCol = '' | 'sku' | 'product_name' | 'stock' | 'next_date' | 'next_qty' | 'situation';
+
+function SkuExpiryTable({
+  stockRows, lines, destinedIds, search, sitFilter, onOpen,
+}: {
+  stockRows: any[];
+  lines: ExpiryLine[];
+  destinedIds: Set<number>;
+  search: string;
+  sitFilter: Situation | 'sem' | '';
+  onOpen: (sku: string) => void;
+}) {
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [sort, setSort] = useState<{ col: SkuSortCol; dir: 'asc' | 'desc' }>({ col: '', dir: 'asc' });
+
+  const rows: SkuRow[] = useMemo(() => {
+    const bySku: Record<string, ExpiryLine[]> = {};
+    for (const l of lines) {
+      // Vencido já destinado (descarte/retirada pedido) só aparece em Por Data.
+      if (l.state === 'ativo' && l.situation === 'vencido' && destinedIds.has(l.id)) continue;
+      (bySku[l.sku] = bySku[l.sku] || []).push(l);
+    }
+    const build = (sku: string, name: string, stock: number | null): SkuRow => {
+      const lots = (bySku[sku] || []).slice().sort((a, b) => a.expiry_date.localeCompare(b.expiry_date));
+      const counted = lots.filter((l) => l.state === 'ativo');   // "a chegar" não conta
+      if (counted.length === 0) {
+        return { sku, product_name: name, stock, next_date: null, next_qty: null, situation: null, lots };
+      }
+      const d = counted[0].expiry_date;
+      const same = counted.filter((l) => l.expiry_date === d);
+      const sit = same.reduce<Situation>((w, l) => (SIT_RANK[l.situation] < SIT_RANK[w] ? l.situation : w), 'ok');
+      return {
+        sku, product_name: name, stock, next_date: d,
+        next_qty: same.reduce((t, l) => t + l.qty_atual, 0), situation: sit, lots,
+      };
+    };
+    const seen = new Set<string>();
+    const out: SkuRow[] = [];
+    for (const r of stockRows) {
+      if (seen.has(r.sku)) continue;
+      seen.add(r.sku);
+      out.push(build(r.sku, r.product_name || '', stockQtyOf(r)));
+    }
+    // SKU com lote mas fora da Posição (raro): entra no fim.
+    for (const sku of Object.keys(bySku).sort()) {
+      if (seen.has(sku)) continue;
+      out.push(build(sku, bySku[sku][0]?.product_name || '', null));
+    }
+    return out;
+  }, [stockRows, lines, destinedIds]);
+
+  const shown = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    let list = rows.filter((r) => {
+      if (sitFilter === 'sem' && r.situation !== null) return false;
+      if (sitFilter && sitFilter !== 'sem' && r.situation !== sitFilter) return false;
+      if (!q) return true;
+      return r.sku.toLowerCase().includes(q)
+        || r.product_name.toLowerCase().includes(q)
+        || r.lots.some((l) => (l.lot_name || '').toLowerCase().includes(q));
+    });
+    if (sort.col) {
+      const dir = sort.dir === 'asc' ? 1 : -1;
+      const key = (r: SkuRow): any => sort.col === 'situation'
+        ? (r.situation === null ? null : SIT_RANK[r.situation]) : (r as any)[sort.col];
+      list = list.slice().sort((a, b) => {
+        const va = key(a), vb = key(b);
+        const na = va === null || va === undefined || va === '';
+        const nb = vb === null || vb === undefined || vb === '';
+        if (na || nb) return na === nb ? 0 : na ? 1 : -1;   // vazios sempre no fim
+        if (typeof va === 'number' && typeof vb === 'number') return (va - vb) * dir;
+        return String(va).localeCompare(String(vb)) * dir;
+      });
+    }
+    return list;
+  }, [rows, search, sitFilter, sort]);
+
+  const toggleSort = (col: SkuSortCol) => setSort((s) =>
+    s.col !== col ? { col, dir: 'asc' } : s.dir === 'asc' ? { col, dir: 'desc' } : { col: '', dir: 'asc' });
+  const Th = ({ col, label, right }: { col: SkuSortCol; label: string; right?: boolean }) => (
+    <th className={`py-2 px-3 cursor-pointer select-none hover:text-t2 ${right ? 'text-right' : ''}`} onClick={() => toggleSort(col)}>
+      {label}{sort.col === col ? (sort.dir === 'asc' ? ' ▲' : ' ▼') : ''}
+    </th>
+  );
+  const toggle = (sku: string) => setExpanded((prev) => {
+    const n = new Set(prev);
+    if (n.has(sku)) n.delete(sku); else n.add(sku);
+    return n;
+  });
+
+  if (rows.length === 0) return <EmptyState readOnly />;
+
+  return (
+    <div className="rounded-lg border border-line overflow-x-auto" style={{ background: 'rgb(var(--surface))' }}>
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="text-left text-t4 border-b border-line">
+            <Th col="sku" label="SKU" />
+            <Th col="product_name" label="Produto" />
+            <Th col="stock" label="Qtd em estoque" right />
+            <Th col="next_date" label="Próx. vencimento" />
+            <Th col="next_qty" label="Qtd do próx. venc." right />
+            <Th col="situation" label="Situação" />
+            <th className="py-2 px-3 w-8" />
+          </tr>
+        </thead>
+        <tbody>
+          {shown.map((r) => {
+            const open = expanded.has(r.sku);
+            return (
+              <React.Fragment key={r.sku}>
+                <tr className="border-b border-line/60 hover:bg-surface-2/60 cursor-pointer" onClick={() => onOpen(r.sku)}
+                  title="Clique para editar ou lançar lotes deste SKU">
+                  <td className="py-1.5 px-3 font-mono text-t1">{r.sku}</td>
+                  <td className="py-1.5 px-3 text-t2">{r.product_name || '—'}</td>
+                  <td className="py-1.5 px-3 text-right text-t2">{r.stock ?? '—'}</td>
+                  <td className="py-1.5 px-3 text-t2">{r.next_date ? fmtDate(r.next_date) : <span className="text-t5">—</span>}</td>
+                  <td className="py-1.5 px-3 text-right text-t2">{r.next_qty ?? <span className="text-t5">—</span>}</td>
+                  <td className="py-1.5 px-3">
+                    {r.situation ? (
+                      <span className={`inline-block px-2 py-0.5 text-xs rounded-full font-medium ${SIT_BADGE[r.situation]}`}>
+                        {SIT_LABEL[r.situation]}
+                      </span>
+                    ) : (
+                      <span className="inline-block px-2 py-0.5 text-xs rounded-full font-medium bg-surface-2 text-t3 border border-line">Sem lote</span>
+                    )}
+                  </td>
+                  <td className="py-1.5 px-2 text-right">
+                    {r.lots.length > 0 && (
+                      <button type="button" className="p-1 rounded text-t4 hover:text-t1 hover:bg-surface-2"
+                        title={open ? 'Fechar lotes' : 'Ver lotes'}
+                        onClick={(e) => { e.stopPropagation(); toggle(r.sku); }}>
+                        {open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+                      </button>
+                    )}
+                  </td>
+                </tr>
+                {open && r.lots.map((l) => (
+                  <tr key={l.id} className="border-b border-line/40 text-xs" style={{ background: 'rgb(var(--surface-2) / 0.5)' }}>
+                    <td className="py-1 px-3 pl-8 text-t3">{l.lot_name || <span className="text-t5">Sem lote</span>}</td>
+                    <td className="py-1 px-3 text-t3">Vence {fmtDate(l.expiry_date)} · {daysLabel(l.days_remaining)}</td>
+                    <td className="py-1 px-3 text-right text-t2">{l.qty_atual} un</td>
+                    <td className="py-1 px-3" colSpan={4}>
+                      {l.state === 'a_chegar' ? (
+                        <span className="inline-block px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-700 dark:text-blue-200">
+                          A chegar{l.origin_nf_number ? ` · NF ${l.origin_nf_number}` : ''}
+                        </span>
+                      ) : (
+                        <span className={`inline-block px-2 py-0.5 rounded-full font-medium ${SIT_BADGE[l.situation]}`}>
+                          {SIT_LABEL[l.situation]}
+                        </span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </React.Fragment>
+            );
+          })}
+        </tbody>
+      </table>
+      <div className="px-3 py-2 text-xs text-t4 border-t border-line">
+        {shown.length} de {rows.length} SKU(s) — clique numa linha para editar ou lançar lotes · setinha mostra os lotes
+      </div>
+    </div>
+  );
+}
+
+function PendingActionTable({ lines, readOnly, onDispose }: {
+  lines: ExpiryLine[]; readOnly: boolean; onDispose: (l: ExpiryLine) => void;
+}) {
+  return (
+    <div className="rounded-lg border overflow-x-auto" style={{ borderColor: 'rgb(var(--bad) / 0.4)', background: 'rgb(var(--surface))' }}>
+      <div className="px-3 py-2 text-sm font-semibold flex items-center gap-2 border-b" style={{ color: 'rgb(var(--bad))', borderColor: 'rgb(var(--bad) / 0.3)' }}>
+        <span className="w-2 h-2 rounded-full" style={{ background: 'rgb(var(--bad))' }} />
+        Precisam de ação — lotes vencidos sem descarte ou retirada pedido
+      </div>
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="text-left text-t4 border-b border-line">
+            <th className="py-2 px-3">SKU</th>
+            <th className="py-2 px-3">Produto</th>
+            <th className="py-2 px-3">Lote</th>
+            <th className="py-2 px-3">Vencimento</th>
+            <th className="py-2 px-3 text-right">Qtd vencida</th>
+            <th className="py-2 px-3" />
+          </tr>
+        </thead>
+        <tbody>
+          {lines.map((l) => (
+            <tr key={l.id} className="border-b border-line/60">
+              <td className="py-1.5 px-3 font-mono text-t1">{l.sku}</td>
+              <td className="py-1.5 px-3 text-t2">{l.product_name || '—'}</td>
+              <td className="py-1.5 px-3 text-t2">{l.lot_name || <span className="text-t5">Sem lote</span>}</td>
+              <td className="py-1.5 px-3 text-t2">{fmtDate(l.expiry_date)}</td>
+              <td className="py-1.5 px-3 text-right text-t2">{l.qty_atual}</td>
+              <td className="py-1.5 px-3 text-right">
+                {!readOnly && (
+                  <button className="text-xs px-2 py-0.5 border border-line rounded hover:bg-surface-2" onClick={() => onDispose(l)}>
+                    <PackageX size={12} className="inline mr-1" />Descarte / retirada
+                  </button>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function SkuLotsModal({
+  sku, productName, stockQty, lines, readOnly, lockAChegar, writeSellerId, editHandlers, onSaved, onClose,
+}: {
+  sku: string;
+  productName: string;
+  stockQty: number | null;
+  lines: ExpiryLine[];
+  readOnly: boolean;
+  lockAChegar: boolean;
+  writeSellerId?: number;
+  editHandlers: any;
+  onSaved: () => void;
+  onClose: () => void;
+}) {
+  const [date, setDate] = useState('');
+  const [lot, setLot] = useState('');
+  const [qty, setQty] = useState<number>(1);
+  const create = useMutation(
+    () => expiryApi.createLine({ sku, expiry_date_text: date.trim(), quantity: qty, lot_name: lot.trim() || undefined }, writeSellerId),
+    {
+      onSuccess: () => { toast.success('Lote adicionado'); setDate(''); setLot(''); setQty(1); onSaved(); },
+      onError: (err: any) => { toast.error(err?.response?.data?.detail || 'Falha ao adicionar.'); },
+    },
+  );
+  const totalLots = lines.reduce((t, l) => t + l.qty_atual, 0);
+  const aChegar = lines.filter((l) => l.state === 'a_chegar').reduce((t, l) => t + l.qty_atual, 0);
+
+  return createPortal(
+    <div className="fixed inset-0 z-[1500] flex items-center justify-center p-4" style={{ background: 'rgba(0,0,0,0.45)' }} onClick={onClose}>
+      <div className="w-full max-w-3xl max-h-[90vh] overflow-auto rounded-xl border border-line shadow-xl p-5 space-y-4"
+        style={{ background: 'rgb(var(--surface))' }} onClick={(e) => e.stopPropagation()}>
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <div className="text-base font-semibold text-t1"><span className="font-mono">{sku}</span> · {productName || '—'}</div>
+            <div className="text-xs text-t4 mt-0.5">
+              Estoque hoje: {stockQty ?? '—'} · Lotes cadastrados: {totalLots}{aChegar > 0 ? ` (${aChegar} a chegar)` : ''}
+            </div>
+          </div>
+          <button onClick={onClose} className="text-t4 hover:text-t2"><X size={18} /></button>
+        </div>
+
+        {lines.length === 0 ? (
+          <div className="p-4 rounded-lg border border-dashed border-line text-center text-t4 text-sm">Nenhum lote cadastrado para este SKU.</div>
+        ) : (
+          <div className="rounded-lg border border-line">
+            <LinesList lines={lines} readOnly={readOnly} lockAChegar={lockAChegar} hideDispose noSkuCols
+              {...editHandlers} onDispose={() => {}} />
+          </div>
+        )}
+
+        {!readOnly && (
+          <div>
+            <div className="text-[11px] font-semibold text-t4 uppercase tracking-wide mb-1.5">Novo lote</div>
+            <div className="grid grid-cols-1 sm:grid-cols-[160px_1fr_110px_auto] gap-2 items-end">
+              <div>
+                <div className="text-xs text-t4 mb-0.5">Vencimento (dd/mm/aaaa ou mm/aaaa)</div>
+                <input type="text" value={date} onChange={(e) => setDate(e.target.value)} placeholder="15/03/2027"
+                  className={inputCls} style={inputStyle} />
+              </div>
+              <div>
+                <div className="text-xs text-t4 mb-0.5">Lote (opcional)</div>
+                <input type="text" value={lot} maxLength={60} onChange={(e) => setLot(e.target.value)} placeholder="L2501"
+                  className={inputCls} style={inputStyle} />
+              </div>
+              <div>
+                <div className="text-xs text-t4 mb-0.5">Quantidade</div>
+                <input type="number" min={1} value={qty} onChange={(e) => setQty(Math.max(1, parseInt(e.target.value, 10) || 0))}
+                  className={inputCls} style={inputStyle} />
+              </div>
+              <button type="button" disabled={!date.trim() || qty < 1 || create.isLoading}
+                className="px-4 py-1.5 bg-violet-600 text-white rounded-lg text-sm disabled:opacity-50"
+                onClick={() => create.mutate()}>
+                Adicionar
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>,
+    document.body,
   );
 }

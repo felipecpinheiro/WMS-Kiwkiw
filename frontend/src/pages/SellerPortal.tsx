@@ -51,7 +51,8 @@ function fmtBip(iso?: string | null): string {
 
 // ─── Tipos ────────────────────────────────────────────────────────────────────
 
-type Tab = 'dashboard' | 'orders' | 'stock' | 'unscanned' | 'movements' | 'finance' | 'supplies' | 'expiry' | 'inbound';
+type Tab = 'dashboard' | 'orders' | 'stock' | 'unscanned' | 'finance' | 'supplies' | 'inbound';
+type StockView = 'pos' | 'mov' | 'ven';
 type StockSubTab = 'position' | 'chart';
 type SortDir = 'asc' | 'desc' | null;
 interface SortState { col: string; dir: SortDir }
@@ -341,6 +342,8 @@ export default function SellerPortalPage() {
   const today = todayBrasiliaStr();
 
   const [tab, setTab] = useState<Tab>('dashboard');
+  // 18/12/2026: Movimentações e Lotes e Validades viraram botões dentro de Meu Estoque.
+  const [stockView, setStockView] = useState<StockView>('pos');
   const [search, setSearch] = useState('');
   const [exportingStock, setExportingStock] = useState(false);
   const [statusFilter, setStatusFilter] = useState('');
@@ -410,20 +413,27 @@ export default function SellerPortalPage() {
   const { data: movements = [], isFetching: movementsFetching } = useQuery(
     ['seller-movements', sellerId, movDateFrom, movDateTo],
     () => sellerId ? inventoryApi.movements(sellerId, movDateFrom, movDateTo).then(r => r.data) : [],
-    { enabled: !!sellerId && tab === 'movements' },
+    { enabled: !!sellerId && tab === 'stock' && stockView === 'mov' },
   );
 
-  // Bolinha no menu "Vencimentos": linhas em situação vencido/aviso do seller.
+  // Ponto vermelho em "Meu Estoque" / "Vencimentos" (18/12/2026): existe lote
+  // VENCIDO sem pedido de descarte/retirada (pedido em aberto ou atendido conta
+  // como destinado, mesmo parcial). Os lotes em aviso não contam mais.
   // Polling mais lento (120s) — é só o indicador do menu.
-  const { data: expiryAlertLines = [] } = useQuery(
-    ['seller-expiry-alerts', sellerId],
-    () => sellerId
-      ? expiryApi.listLines({ seller_id: sellerId }).then(r =>
-          r.data.filter(l => l.situation === 'vencido' || l.situation === 'aviso'))
-      : [],
+  const { data: expiryPendingCount = 0 } = useQuery(
+    ['seller-expiry-pending', sellerId],
+    async () => {
+      if (!sellerId) return 0;
+      const [lines, disposals] = await Promise.all([
+        expiryApi.listLines({ seller_id: sellerId }).then(r => r.data),
+        expiryApi.listDisposals({ seller_id: sellerId }).then(r => r.data),
+      ]);
+      const destined = new Set(disposals.filter(d => d.status !== 'cancelado').map(d => d.expiry_line_id));
+      return lines.filter(l => l.state === 'ativo' && l.situation === 'vencido' && !destined.has(l.id)).length;
+    },
     { enabled: !!sellerId, refetchInterval: 120_000, refetchOnWindowFocus: false },
   );
-  const expiryAlertCount = expiryAlertLines.length;
+  const expiryHasPending = expiryPendingCount > 0;
 
   // Portal do seller: SEMPRE mostra o loader ao trocar de tela ou filtrar
   // (não só na 1ª carga) — decisão explícita, pra o cliente nunca achar que
@@ -431,8 +441,8 @@ export default function SellerPortalPage() {
   // 60s em segundo plano; isFetching ali piscaria o loader a cada minuto).
   const activeTabLoading =
     (tab === 'orders' && dashboardLoading) ||
-    (tab === 'stock' && stockFetching) ||
-    (tab === 'movements' && movementsFetching);
+    (tab === 'stock' && stockView === 'pos' && stockFetching) ||
+    (tab === 'stock' && stockView === 'mov' && movementsFetching);
   const showFulfillmentLoader = useDelayedLoading(activeTabLoading, 150);
 
   // Quadro com o motivo completo de uma NF interrompida (aba Pedidos).
@@ -623,11 +633,11 @@ export default function SellerPortalPage() {
   // continuaria vendo a fatia antiga depois de filtrar/ordenar/trocar de aba).
   useEffect(() => {
     setMovVisible(MOV_PAGE);
-  }, [search, movTypeFilter, movNature, movNfMode, movMinQty, movNf, movDateFrom, movDateTo, movSort, tab]);
+  }, [search, movTypeFilter, movNature, movNfMode, movMinQty, movNf, movDateFrom, movDateTo, movSort, tab, stockView]);
 
   // Carrega mais 3k quando o rodapé da lista se aproxima da viewport.
   useEffect(() => {
-    if (tab !== 'movements' || !movHasMore) return;
+    if (tab !== 'stock' || stockView !== 'mov' || !movHasMore) return;
     const el = movSentinelRef.current;
     if (!el) return;
     const io = new IntersectionObserver(
@@ -640,7 +650,7 @@ export default function SellerPortalPage() {
     );
     io.observe(el);
     return () => io.disconnect();
-  }, [tab, movHasMore, filteredMovements.length]);
+  }, [tab, stockView, movHasMore, filteredMovements.length]);
 
   // Pedidos: mesmo mecanismo de carregar mais ao rolar (17/09/2026).
   useEffect(() => {
@@ -682,10 +692,8 @@ export default function SellerPortalPage() {
     // 18/12/2026: aba "SKUs não bipados" escondida do portal (decisão do dono).
     // A funcionalidade segue ativa no servidor; para religar, volte este item,
     // a descrição e a renderização de <SellerUnscannedTab>.
-    { id: 'movements', label: 'Movimentações',  icon: List },
     { id: 'finance',   label: 'Financeiro',     icon: Receipt },
     { id: 'supplies',  label: 'Insumos',        icon: PackagePlus },
-    { id: 'expiry',    label: 'Lotes e Validades', icon: CalendarClock },
     { id: 'inbound',   label: isMobile ? 'Inbound' : 'Agendamento de Inbound', icon: Truck },
   ];
 
@@ -693,7 +701,7 @@ export default function SellerPortalPage() {
 
   return (
     <div className="flex h-screen overflow-hidden bg-app">
-      {user.role === 'client' && <ExpiryLoginModal onOpenTab={() => setTab('expiry')} />}
+      {user.role === 'client' && <ExpiryLoginModal onOpenTab={() => { setTab('stock'); setStockView('ven'); }} />}
 
       {/* ══ SIDEBAR (desktop) ════════════════════════════════════════════════ */}
       {!isMobile && (
@@ -755,7 +763,7 @@ export default function SellerPortalPage() {
           <p className="px-2 mb-1.5 text-[9px] font-bold uppercase tracking-[0.12em] text-t5">Consultas</p>
           {navItems.map(({ id, label, icon: Icon }) => {
             const isActive = tab === id;
-            const badge = id === 'expiry' && expiryAlertCount > 0 ? expiryAlertCount : 0;
+            const showDot = id === 'stock' && expiryHasPending;
             return (
               <button
                 key={id}
@@ -770,13 +778,9 @@ export default function SellerPortalPage() {
               >
                 <Icon size={14} style={isActive ? { color: 'rgb(var(--brand))' } : {}} />
                 <span className="flex-1">{label}</span>
-                {badge > 0 && (
-                  <span
-                    className="text-[10px] font-bold px-1.5 py-0.5 rounded-full"
-                    style={{ background: 'rgb(var(--bad))', color: '#fff', minWidth: 18, textAlign: 'center' }}
-                  >
-                    {badge}
-                  </span>
+                {showDot && (
+                  <span className="w-2 h-2 rounded-full" style={{ background: 'rgb(var(--bad))' }}
+                    title="Lote vencido aguardando descarte ou retirada" />
                 )}
               </button>
             );
@@ -948,11 +952,11 @@ export default function SellerPortalPage() {
             <p className="text-sm text-t4 mt-0.5">
               {tab === 'dashboard' ? 'Visão geral da sua operação e do seu estoque' : ''}
               {tab === 'orders'    ? 'Acompanhe o status dos seus pedidos do dia' : ''}
-              {tab === 'stock'     ? 'Saldo, entradas e saídas por SKU — clique em uma linha para ver o gráfico do SKU' : ''}
-              {tab === 'movements' ? 'Histórico de entradas e saídas de estoque' : ''}
+              {tab === 'stock' && stockView === 'pos' ? 'Saldo, entradas e saídas por SKU — clique em uma linha para ver o gráfico do SKU' : ''}
+              {tab === 'stock' && stockView === 'mov' ? 'Histórico de entradas e saídas de estoque' : ''}
+              {tab === 'stock' && stockView === 'ven' ? 'Lotes e validades por SKU — informativo (não altera o estoque)' : ''}
               {tab === 'finance'   ? 'Suas faturas mensais na Kiwkiw' : ''}
               {tab === 'supplies'  ? 'Materiais sem código de barras — saldo estimado por regras que você define' : ''}
-              {tab === 'expiry'    ? 'Lotes e validades por SKU — informativo (não altera o estoque)' : ''}
               {tab === 'inbound'   ? 'Agende a chegada das suas cargas no armazém' : ''}
             </p>
           </div>
@@ -973,7 +977,6 @@ export default function SellerPortalPage() {
 
           {/* ── INSUMOS ──────────────────────────────────────────────────── */}
           {tab === 'supplies' && sellerId && <SellerSuppliesTab sellerId={sellerId} />}
-          {tab === 'expiry'   && sellerId && <SellerExpiryTab sellerId={sellerId} />}
           {tab === 'inbound' && sellerId && <SellerInboundTab sellerId={sellerId} />}
 
           {/* ── PEDIDOS ──────────────────────────────────────────────────── */}
@@ -1138,7 +1141,38 @@ export default function SellerPortalPage() {
           )}
 
           {/* ── ESTOQUE (tabela com sort + click p/ gráfico) ──────────────── */}
+          {/* ── MEU ESTOQUE: 3 visões (18/12/2026), mesmo visual da tela interna ── */}
           {tab === 'stock' && (
+            <div className="flex gap-1 flex-wrap">
+              {(['pos', 'mov', 'ven'] as const).map(key => (
+                <button
+                  key={key}
+                  onClick={() => setStockView(key)}
+                  className={`relative px-4 py-2 rounded-lg text-sm font-medium transition ${
+                    stockView === key ? 'text-t1' : 'text-t4 hover:text-t2'
+                  }`}
+                  style={stockView === key ? { background: 'rgba(123,99,232,0.20)', border: '1px solid rgba(123,99,232,0.30)' } : { border: '1px solid transparent' }}
+                >
+                  {key === 'pos' ? 'Posição de Estoque' : key === 'mov' ? 'Movimentações' : 'Vencimentos'}
+                  {key === 'ven' && expiryHasPending && (
+                    <span className="absolute top-1 right-1 w-2 h-2 rounded-full" style={{ background: 'rgb(var(--bad))' }} />
+                  )}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {tab === 'stock' && stockView === 'ven' && sellerId && (
+            <SellerExpiryTab
+              sellerId={sellerId}
+              portal
+              portalSearch={search}
+              onPortalSearch={setSearch}
+              stockRows={stock as any[]}
+            />
+          )}
+
+          {tab === 'stock' && stockView === 'pos' && (
             <>
               <div className="flex gap-3 items-center flex-wrap">
                 <div className="relative max-w-sm flex-1 min-w-[160px]">
@@ -1390,7 +1424,7 @@ export default function SellerPortalPage() {
           )}
 
           {/* ── MOVIMENTAÇÕES ─────────────────────────────────────────────── */}
-          {tab === 'movements' && (
+          {tab === 'stock' && stockView === 'mov' && (
             <>
               {/* Barra de busca + tipo + exportar */}
               <div className="flex gap-3 items-center flex-wrap">
@@ -1622,7 +1656,7 @@ export default function SellerPortalPage() {
         >
           {navItems.map(({ id, label, icon: Icon }) => {
             const isActive = tab === id;
-            const badge = id === 'expiry' && expiryAlertCount > 0 ? expiryAlertCount : 0;
+            const showDot = id === 'stock' && expiryHasPending;
             return (
               <button
                 key={id}
@@ -1632,13 +1666,8 @@ export default function SellerPortalPage() {
               >
                 <Icon size={18} />
                 {label}
-                {badge > 0 && (
-                  <span
-                    className="absolute top-1 right-3 text-[9px] font-bold px-1 rounded-full"
-                    style={{ background: 'rgb(var(--bad))', color: '#fff', minWidth: 14, textAlign: 'center' }}
-                  >
-                    {badge > 99 ? '99+' : badge}
-                  </span>
+                {showDot && (
+                  <span className="absolute top-1.5 right-4 w-2 h-2 rounded-full" style={{ background: 'rgb(var(--bad))' }} />
                 )}
               </button>
             );

@@ -273,6 +273,7 @@ function HandlingCard({
   onRegister,
   onReactivateSku,
   onCancelHeld,
+  onReactivateNf,
   isEntrada,
 }: {
   card: SessionCard;
@@ -281,6 +282,7 @@ function HandlingCard({
   onRegister?: () => void;
   onReactivateSku?: () => void;
   onCancelHeld?: () => void;
+  onReactivateNf?: (orderId: number, nfNumber: string) => void;
   isEntrada?: boolean;
 }) {
   const info = statusInfo(card.status, isEntrada);
@@ -441,7 +443,21 @@ function HandlingCard({
             <div key={m.order_id}
               className="flex items-center justify-between gap-2 px-2 py-1 rounded-md border border-warn/60 bg-warn/10 text-[12px]">
               <span className="font-mono font-bold text-t1">NF {m.nf_number}</span>
-              <span className="text-t2">{NF_MATCH_LABEL[m.situation] ?? m.situation}</span>
+              {m.situation === 'inactive' ? (
+                <span className="flex items-center gap-2">
+                  <span className="font-semibold text-bad">NF inativada</span>
+                  {onReactivateNf && (
+                    <button
+                      onClick={(e) => { e.stopPropagation(); onReactivateNf(m.order_id, String(m.nf_number)); }}
+                      className="px-2 py-0.5 rounded-md text-[11px] font-semibold text-white bg-ok hover:opacity-90"
+                    >
+                      Reativar
+                    </button>
+                  )}
+                </span>
+              ) : (
+                <span className="text-t2">{NF_MATCH_LABEL[m.situation] ?? m.situation}</span>
+              )}
             </div>
           ))}
         </div>
@@ -486,7 +502,7 @@ function HandlingCard({
 // ── Kanban Column ─────────────────────────────────────────────────────────────
 
 function KanbanColumn({
-  title, status, cards, onCardClick, onCardCtxMenu, onCardRegister, onCardReactivateSku, onCardCancelHeld, isEntrada,
+  title, status, cards, onCardClick, onCardCtxMenu, onCardRegister, onCardReactivateSku, onCardCancelHeld, onReactivateNf, isEntrada,
 }: {
   title: string;
   status: string;
@@ -496,6 +512,7 @@ function KanbanColumn({
   onCardRegister?: (card: SessionCard) => void;
   onCardReactivateSku?: (card: SessionCard) => void;
   onCardCancelHeld?: (card: SessionCard) => void;
+  onReactivateNf?: (orderId: number, nfNumber: string) => void;
   isEntrada?: boolean;
 }) {
   const info = statusInfo(status, isEntrada);
@@ -536,6 +553,7 @@ function KanbanColumn({
             onRegister={onCardRegister ? () => onCardRegister(c) : undefined}
             onReactivateSku={onCardReactivateSku ? () => onCardReactivateSku(c) : undefined}
             onCancelHeld={onCardCancelHeld && c.held_only ? () => onCardCancelHeld(c) : undefined}
+            onReactivateNf={onReactivateNf}
             isEntrada={isEntrada}
           />
         ))
@@ -797,7 +815,13 @@ export default function HandlingPage() {
     const t = window.setTimeout(() => setNfTerm(nfMode ? searchDigits : ''), 400);
     return () => window.clearTimeout(t);
   }, [nfMode, searchDigits]);
-  const { data: nfCards, isFetching: nfFetching } = useQuery<SessionCard[]>(
+  // Reativar NF inativa achada pela pesquisa (18/12/2026). Só admin; usa o
+  // mesmo endpoint do Reativar da bipagem (servidor só aceita NF inativa).
+  const [reactivateNf, setReactivateNf] = useState<{ orderId: number; nfNumber: string } | null>(null);
+  const [reactivatingNf, setReactivatingNf] = useState(false);
+  const askReactivateNf = (orderId: number, nfNumber: string) => setReactivateNf({ orderId, nfNumber });
+
+  const { data: nfCards, isFetching: nfFetching, refetch: refetchNf } = useQuery<SessionCard[]>(
     ['session-cards-nf', nfTerm, dateFrom, dateTo, pendingFrom, activeUnitId],
     () => scanningApi.sessionCards({
       date_from: dateFrom || undefined,
@@ -1112,9 +1136,9 @@ export default function HandlingPage() {
         <FulfillmentLoader show={showFulfillmentLoader} title="Preparando os manuseios" />
         {!isLoading && (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
-          <KanbanColumn title="A Iniciar"   status="pending"     cards={groups.pending}     onCardClick={handleCardClick} onCardCtxMenu={isAdmin ? handleCardCtxMenu : undefined} onCardRegister={setHeldCard} onCardReactivateSku={(isAdmin || isManager) ? handleReactivateSkus : undefined} onCardCancelHeld={isAdmin ? (c) => handleAdminAction("cancel_handling", c) : undefined} isEntrada={fileTypeView === 'entrada'} />
-          <KanbanColumn title="Em Processo" status="in_progress" cards={groups.in_progress} onCardClick={handleCardClick} onCardCtxMenu={isAdmin ? handleCardCtxMenu : undefined} onCardRegister={setHeldCard} onCardReactivateSku={(isAdmin || isManager) ? handleReactivateSkus : undefined} onCardCancelHeld={isAdmin ? (c) => handleAdminAction("cancel_handling", c) : undefined} isEntrada={fileTypeView === 'entrada'} />
-          <KanbanColumn title="Finalizado"  status="completed"   cards={groups.completed}   onCardClick={handleCardClick} onCardCtxMenu={isAdmin ? handleCardCtxMenu : undefined} onCardRegister={setHeldCard} onCardReactivateSku={(isAdmin || isManager) ? handleReactivateSkus : undefined} onCardCancelHeld={isAdmin ? (c) => handleAdminAction("cancel_handling", c) : undefined} isEntrada={fileTypeView === 'entrada'} />
+          <KanbanColumn title="A Iniciar"   status="pending"     cards={groups.pending}     onCardClick={handleCardClick} onCardCtxMenu={isAdmin ? handleCardCtxMenu : undefined} onCardRegister={setHeldCard} onCardReactivateSku={(isAdmin || isManager) ? handleReactivateSkus : undefined} onCardCancelHeld={isAdmin ? (c) => handleAdminAction("cancel_handling", c) : undefined} onReactivateNf={isAdmin ? askReactivateNf : undefined} isEntrada={fileTypeView === 'entrada'} />
+          <KanbanColumn title="Em Processo" status="in_progress" cards={groups.in_progress} onCardClick={handleCardClick} onCardCtxMenu={isAdmin ? handleCardCtxMenu : undefined} onCardRegister={setHeldCard} onCardReactivateSku={(isAdmin || isManager) ? handleReactivateSkus : undefined} onCardCancelHeld={isAdmin ? (c) => handleAdminAction("cancel_handling", c) : undefined} onReactivateNf={isAdmin ? askReactivateNf : undefined} isEntrada={fileTypeView === 'entrada'} />
+          <KanbanColumn title="Finalizado"  status="completed"   cards={groups.completed}   onCardClick={handleCardClick} onCardCtxMenu={isAdmin ? handleCardCtxMenu : undefined} onCardRegister={setHeldCard} onCardReactivateSku={(isAdmin || isManager) ? handleReactivateSkus : undefined} onCardCancelHeld={isAdmin ? (c) => handleAdminAction("cancel_handling", c) : undefined} onReactivateNf={isAdmin ? askReactivateNf : undefined} isEntrada={fileTypeView === 'entrada'} />
         </div>
         )}
       </div>
@@ -1128,6 +1152,14 @@ export default function HandlingPage() {
               <p key={`${c.card_id}_${m.order_id}`} className="text-sm text-t1">
                 <span className="font-mono font-bold">NF {m.nf_number}</span>
                 {' · '}{c.seller_name}{' · '}{NF_MATCH_LABEL[m.situation] ?? m.situation}{' · '}{d}/{mo}
+                {isAdmin && m.situation === 'inactive' && (
+                  <button
+                    onClick={() => askReactivateNf(m.order_id, String(m.nf_number))}
+                    className="ml-3 px-2 py-0.5 rounded-md text-xs font-semibold text-white bg-ok hover:opacity-90"
+                  >
+                    Reativar
+                  </button>
+                )}
               </p>
             );
           }))}
@@ -1141,6 +1173,44 @@ export default function HandlingPage() {
             {nfMode ? (nfFetching || nfTerm !== searchDigits ? 'Procurando a NF...' : `Nenhuma NF com "${searchDigits}" neste período`) : 'Nenhum card encontrado'}
           </p>
           <p className="text-xs mt-1">Ajuste os filtros ou importe um arquivo no Dashboard</p>
+        </div>
+      )}
+
+      {isAdmin && reactivateNf && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          onClick={() => !reactivatingNf && setReactivateNf(null)}>
+          <div className="w-full max-w-sm rounded-xl border border-line bg-surface p-5 space-y-4"
+            onClick={(e) => e.stopPropagation()}>
+            <p className="text-base font-semibold text-t1">Reativar a NF {reactivateNf.nfNumber}?</p>
+            <p className="text-sm text-t2">
+              Ela volta para "a conferir", do zero, e o estoque baixa de novo
+              (ou fica pendente se faltar transportadora ou produto cadastrado).
+            </p>
+            <div className="flex justify-end gap-2">
+              <button disabled={reactivatingNf} onClick={() => setReactivateNf(null)}
+                className="px-3 py-1.5 rounded-lg text-sm text-t2 border border-line hover:bg-black/10">
+                Cancelar
+              </button>
+              <button disabled={reactivatingNf}
+                onClick={async () => {
+                  setReactivatingNf(true);
+                  try {
+                    const res = await scanningApi.reactivateOrder(reactivateNf.orderId);
+                    toast.success(res.data?.message || `NF ${reactivateNf.nfNumber} reativada`);
+                    setReactivateNf(null);
+                    refetch();
+                    refetchNf();
+                  } catch (err: any) {
+                    toast.error(err?.response?.data?.detail || 'Erro ao reativar NF');
+                  } finally {
+                    setReactivatingNf(false);
+                  }
+                }}
+                className="px-3 py-1.5 rounded-lg text-sm font-semibold text-white bg-ok hover:opacity-90 disabled:opacity-50">
+                {reactivatingNf ? 'Reativando...' : 'Reativar'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

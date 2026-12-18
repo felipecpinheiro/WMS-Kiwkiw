@@ -26,7 +26,7 @@ Este projeto está em fase de testes ativos com pessoas reais. Qualquer mudança
 
 ## Mudanças Recentes — 18/12/2026 — Portal do Seller: Meu Estoque com 3 visões + aba "SKUs não bipados" escondida
 
-**Commits na branch `claude/modest-hopper-b69r64`, fora da `main`** (aguarda o dono). Só `SellerPortal.tsx` e
+**Push na `main` em 18/12/2026** (deploy automático; não conferido na hora). Só `SellerPortal.tsx` e
 `SellerExpiry.tsx`. **Sem servidor, tabela ou migração.** A tela interna de Estoque **não mudou**.
 
 | Ponto | Regra |

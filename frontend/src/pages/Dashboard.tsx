@@ -817,6 +817,10 @@ export default function DashboardPage() {
   const [period, setPeriod] = useState<DashPeriod>('hoje');
   const [customFrom, setCustomFrom] = useState(todayBrasiliaStr);
   const [customTo, setCustomTo] = useState(todayBrasiliaStr);
+  // Rascunho dos campos De/Até: só vira filtro ao sair do campo ou apertar Enter
+  // (trocar o mês no calendário não recarrega o painel).
+  const [draftFrom, setDraftFrom] = useState(todayBrasiliaStr);
+  const [draftTo, setDraftTo] = useState(todayBrasiliaStr);
   const [uploading, setUploading] = useState(false);
   // Progresso do import em andamento (polling leve — ver runImport). null = sem dado ainda.
   const [importProgress, setImportProgress] = useState<{ processed: number; total: number } | null>(null);
@@ -1688,7 +1692,7 @@ export default function DashboardPage() {
               <button
                 key={k}
                 onClick={() => {
-                  if (k === 'outro' && period !== 'outro') { setCustomFrom(dateFrom); setCustomTo(dateTo); }
+                  if (k === 'outro' && period !== 'outro') { setCustomFrom(dateFrom); setCustomTo(dateTo); setDraftFrom(dateFrom); setDraftTo(dateTo); }
                   setPeriod(k);
                 }}
                 className={`text-xs px-2 py-0.5 rounded transition ${period === k ? 'bg-violet-600 text-white' : 'text-t2 hover:bg-violet-900/25'}`}
@@ -1701,18 +1705,22 @@ export default function DashboardPage() {
                 <span className="text-xs text-t3 ml-1">De</span>
                 <input
                   type="date"
-                  value={customFrom}
+                  value={draftFrom}
                   max={todayStr}
-                  onChange={(e) => setCustomFrom(e.target.value || todayStr)}
+                  onChange={(e) => setDraftFrom(e.target.value)}
+                  onBlur={() => setCustomFrom(draftFrom || todayStr)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') setCustomFrom(draftFrom || todayStr); }}
                   className="text-sm text-t2 bg-transparent focus:outline-none"
                   title="Data inicial (pelo dia do upload)"
                 />
                 <span className="text-xs text-t3">Até</span>
                 <input
                   type="date"
-                  value={customTo}
+                  value={draftTo}
                   max={todayStr}
-                  onChange={(e) => setCustomTo(e.target.value || todayStr)}
+                  onChange={(e) => setDraftTo(e.target.value)}
+                  onBlur={() => setCustomTo(draftTo || todayStr)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') setCustomTo(draftTo || todayStr); }}
                   className="text-sm text-t2 bg-transparent focus:outline-none"
                   title="Data final (pelo dia do upload)"
                 />

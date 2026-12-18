@@ -12,7 +12,7 @@ import {
   Search, Download, ClipboardList, Warehouse,
   ChevronUp, ChevronDown, ChevronsUpDown, X,
   BarChart2, List, CalendarDays, KeyRound, SlidersHorizontal, Receipt,
-  LayoutDashboard, PackagePlus, ScanBarcode, FileSpreadsheet, Truck, CalendarClock,
+  LayoutDashboard, PackagePlus, FileSpreadsheet, Truck, CalendarClock,
 } from 'lucide-react';
 import {
   BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer,
@@ -22,7 +22,6 @@ import { dashboardApi, inventoryApi, authApi, expiryApi } from '../api';
 import SellerFinanceTab from './SellerFinance';
 import SellerDashboardTab from './SellerDashboard';
 import SellerSuppliesTab from './SellerSupplies';
-import SellerUnscannedTab from './SellerUnscanned';
 import SellerExpiryTab from './SellerExpiry';
 import SellerInboundTab from './SellerInbound';
 import ValuesSheetModal, { fmtBRL } from '../components/ValuesSheetModal';
@@ -680,7 +679,9 @@ export default function SellerPortalPage() {
     { id: 'dashboard', label: 'Dashboard',      icon: LayoutDashboard },
     { id: 'orders',    label: 'Meus Pedidos',   icon: ClipboardList },
     { id: 'stock',     label: 'Meu Estoque',    icon: Warehouse },
-    { id: 'unscanned', label: isMobile ? 'Não bipados' : 'SKUs não bipados', icon: ScanBarcode },
+    // 18/12/2026: aba "SKUs não bipados" escondida do portal (decisão do dono).
+    // A funcionalidade segue ativa no servidor; para religar, volte este item,
+    // a descrição e a renderização de <SellerUnscannedTab>.
     { id: 'movements', label: 'Movimentações',  icon: List },
     { id: 'finance',   label: 'Financeiro',     icon: Receipt },
     { id: 'supplies',  label: 'Insumos',        icon: PackagePlus },
@@ -949,7 +950,6 @@ export default function SellerPortalPage() {
               {tab === 'orders'    ? 'Acompanhe o status dos seus pedidos do dia' : ''}
               {tab === 'stock'     ? 'Saldo, entradas e saídas por SKU — clique em uma linha para ver o gráfico do SKU' : ''}
               {tab === 'movements' ? 'Histórico de entradas e saídas de estoque' : ''}
-              {tab === 'unscanned' ? 'Produtos sem código de barras ou sem leitura, marcados pela operação' : ''}
               {tab === 'finance'   ? 'Suas faturas mensais na Kiwkiw' : ''}
               {tab === 'supplies'  ? 'Materiais sem código de barras — saldo estimado por regras que você define' : ''}
               {tab === 'expiry'    ? 'Lotes e validades por SKU — informativo (não altera o estoque)' : ''}
@@ -972,7 +972,6 @@ export default function SellerPortalPage() {
           {tab === 'finance' && sellerId && <SellerFinanceTab sellerId={sellerId} />}
 
           {/* ── INSUMOS ──────────────────────────────────────────────────── */}
-          {tab === 'unscanned' && sellerId && <SellerUnscannedTab sellerId={sellerId} />}
           {tab === 'supplies' && sellerId && <SellerSuppliesTab sellerId={sellerId} />}
           {tab === 'expiry'   && sellerId && <SellerExpiryTab sellerId={sellerId} />}
           {tab === 'inbound' && sellerId && <SellerInboundTab sellerId={sellerId} />}

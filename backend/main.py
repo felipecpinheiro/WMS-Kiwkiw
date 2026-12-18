@@ -51,6 +51,9 @@ async def lifespan(app: FastAPI):
     """Executa na inicialização e encerramento da API."""
     init_db()
     run_light_migrations()
+    # TEMPORARIO 18/12/2026: correcao pontual da Qolor (roda 1x). Remover depois.
+    from backend.services.oneoff_qolor_20261218 import run_oneoff_qolor
+    run_oneoff_qolor()
     create_default_admin()
     yield
 

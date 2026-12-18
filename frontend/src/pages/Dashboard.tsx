@@ -1798,7 +1798,7 @@ export default function DashboardPage() {
           {/* Barra de progresso geral */}
           <div className="bg-surface rounded-xl p-4 border border-line-soft shadow-none">
             <div className="flex items-center justify-between mb-2">
-              <p className="text-xs font-medium text-t3">Progresso geral do dia</p>
+              <p className="text-xs font-medium text-t3">Progresso geral {isRange ? "do período" : "do dia"}</p>
               <p className="text-sm font-bold text-t2">{completionPct}%</p>
             </div>
             <div className="w-full bg-surface-2 rounded-full h-3">

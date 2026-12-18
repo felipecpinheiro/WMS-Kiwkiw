@@ -26,7 +26,7 @@ Este projeto está em fase de testes ativos com pessoas reais. Qualquer mudança
 
 ## Mudanças Recentes — 18/12/2026 — Período no Dashboard Master
 
-**Sem commit e sem push.** Só `routers/dashboard.py`, `schemas.py`, `api.ts` e `Dashboard.tsx`. Sem tabela ou migração.
+**Commit e push no ramo `claude/zealous-carson-xoih5u` (ainda não na `main`).** Só `routers/dashboard.py`, `schemas.py`, `api.ts` e `Dashboard.tsx`. Sem tabela ou migração. "Progresso geral do dia" vira "do período" com mais de um dia.
 
 | Ponto | Regra |
 |---|---|

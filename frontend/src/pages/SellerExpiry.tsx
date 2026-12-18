@@ -1387,9 +1387,14 @@ function SkuExpiryTable({
       const d = counted[0].expiry_date;
       const same = counted.filter((l) => l.expiry_date === d);
       const sit = same.reduce<Situation>((w, l) => (SIT_RANK[l.situation] < SIT_RANK[w] ? l.situation : w), 'ok');
+      // Só exibição (18/12/2026, decisão do dono): a qtd do próximo vencimento não
+      // passa do saldo de hoje; saldo negativo/zero mostra 0. Os lotes gravados
+      // (setinha, modal, Excel, FEFO) seguem com a quantidade real.
+      const lotQty = same.reduce((t, l) => t + l.qty_atual, 0);
+      const nextQty = stock === null ? lotQty : Math.max(0, Math.min(lotQty, stock));
       return {
         sku, product_name: name, stock, next_date: d,
-        next_qty: same.reduce((t, l) => t + l.qty_atual, 0), situation: sit, lots,
+        next_qty: nextQty, situation: sit, lots,
       };
     };
     const seen = new Set<string>();

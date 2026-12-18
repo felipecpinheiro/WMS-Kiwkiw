@@ -36,7 +36,7 @@ Este projeto está em fase de testes ativos com pessoas reais. Qualquer mudança
 | Busca e filtros | Campo de busca sempre na mesma posição; Posição e Movimentações dividem o estado, Vencimentos guarda o seu (busca e ordem não se cruzam). Cada visão guarda seus filtros e ordem ao trocar de botão |
 | Ponto vermelho | Em Meu Estoque, Vencimentos e Por Data: existe lote **vencido** (`ativo`) **sem** pedido de descarte/retirada não cancelado. Pedido **parcial já conta** como destinado (decisão do dono). Lotes em aviso não contam mais |
 | Vencimentos | Abas **Por SKU** (padrão) · Por Data · Descartes / Retiradas; "Configurar aviso" no canto direito |
-| Por SKU | Todos os SKUs da Posição (mesma ordem padrão, ordenação própria). Qtd em estoque = saldo de **hoje** (`stock_today ?? current_stock`). Próx. vencimento = vencido sem destino, senão o próximo; "a chegar" não conta; mesma data soma. Setinha abre os lotes (inclui "a chegar" com selo; vencido já destinado fica só em Por Data). Clique na linha abre modal (editar/apagar/novo lote) |
+| Por SKU | Todos os SKUs da Posição (mesma ordem padrão, ordenação própria). Qtd em estoque = saldo de **hoje** (`stock_today ?? current_stock`). Próx. vencimento = vencido sem destino, senão o próximo; "a chegar" não conta; mesma data soma, **limitada à Qtd em estoque** (negativo/zero → 0; só exibição, ordena pelo valor limitado). Setinha abre os lotes (inclui "a chegar" com selo; vencido já destinado fica só em Por Data). Clique na linha abre modal (editar/apagar/novo lote) |
 | Por Data | Tabela "Precisam de ação" no topo com o botão Descarte/retirada (só ali); a lista de baixo igual, sem o botão |
 | Login | `ExpiryLoginModal` abre Meu Estoque → Vencimentos |
 

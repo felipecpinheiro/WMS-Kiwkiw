@@ -481,7 +481,7 @@ export default function SellerPortalPage() {
     (!search || o.nf_number?.includes(search) || o.customer_name?.toLowerCase().includes(search.toLowerCase())) &&
     (!statusFilter || (
       statusFilter === STATUS_FILTER_NOT_COMPLETED
-        ? (o.status !== 'completed' && o.status !== 'interrupted')
+        ? (o.status !== 'completed' && o.status !== 'interrupted' && o.status !== 'cancelled')
         : (STATUS_CONFIG[o.status]?.label ?? o.status) === statusFilter
     )) &&
     // Bipados de/até: compara o dia cortado do texto (nunca passa por Date — fuso).
@@ -1004,7 +1004,7 @@ export default function SellerPortalPage() {
                   className="border border-line rounded-lg px-3 py-1.5 text-sm bg-surface text-t1 outline-none focus:ring-2 focus:ring-violet-500">
                   <option value="">Todos os status</option>
                   <option value={STATUS_FILTER_NOT_COMPLETED}>Não Concluídos</option>
-                  {Array.from(new Set(Object.entries(STATUS_CONFIG).filter(([k]) => k !== 'cancelled').map(([, v]) => v.label)))
+                  {Array.from(new Set(Object.values(STATUS_CONFIG).map(v => v.label)))
                     .map(label => <option key={label} value={label}>{label}</option>)}
                 </select>
 

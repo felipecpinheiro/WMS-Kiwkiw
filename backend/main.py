@@ -54,6 +54,8 @@ async def lifespan(app: FastAPI):
     # TEMPORARIO 18/12/2026: correcao pontual da Qolor (roda 1x). Remover depois.
     from backend.services.oneoff_qolor_20261218 import run_oneoff_qolor
     run_oneoff_qolor()
+    from backend.services.oneoff_qolor_20261218b import run_oneoff_qolor_b
+    run_oneoff_qolor_b()
     create_default_admin()
     yield
 

@@ -24,6 +24,23 @@ Este projeto está em fase de testes ativos com pessoas reais. Qualquer mudança
 
 ---
 
+## Mudanças Recentes — 18/12/2026 (2ª) — NF cancelada visível em Meus Pedidos + correção pontual da Qolor
+
+**Push na `main` em 18/12/2026.** Sem tabela ou migração.
+
+| Ponto | Regra |
+|---|---|
+| Portal → Meus Pedidos | NF **cancelada** passa a aparecer com o selo "Cancelado" e a opção **Cancelado** no filtro. **Só a que não tem outra cópia ativa** (mesmo seller + número): a cópia de upload duplicado continua escondida (decisão do dono) |
+| KPIs do Portal | Total, Concluídos e Em separação **não contam cancelada**; "Não Concluídos" também não a inclui |
+| Telas internas | Sem mudança: cancelada continua invisível fora da Trilha de Auditoria |
+| Qolor (TEMPORÁRIO) | `services/oneoff_qolor_20261218.py` e `..._20261218b.py`, chamados no `lifespan` do `main.py`, rodam **uma vez** (trava em `app_settings`, chaves `oneoff_qolor_*`). Mudam só o status (interrompida → concluída; 6 NFs → cancelada **sem estorno de estoque**, acerto feito à mão), com AuditLog "Felipe TI". Resultado nas linhas `[oneoff qolor]` do log. **Apagar os 2 arquivos e as chamadas depois de validar** |
+
+**Armadilha:** cancelada sai do faturamento de mês **aberto**; mês fechado não muda.
+
+**Testes:** SQLite descartável (scripts 2×, pulos, duplicata escondida, KPIs); `tsc` ok. **Não testado:** PostgreSQL e a tela no navegador.
+
+---
+
 ## Mudanças Recentes — 18/12/2026 — Portal do Seller: Meu Estoque com 3 visões + aba "SKUs não bipados" escondida
 
 **Push na `main` em 18/12/2026** (deploy automático; não conferido na hora). Só `SellerPortal.tsx` e

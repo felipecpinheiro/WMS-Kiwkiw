@@ -767,6 +767,32 @@ def seller_dashboard(
         *base_filter
     ).order_by(models.Order.imported_at.desc(), models.Order.id.desc()).all()
 
+    # Canceladas visiveis no Portal (18/12/2026): so a NF cancelada que NAO tem
+    # outra copia ativa (mesmo seller + numero) — a copia de upload duplicado
+    # continua escondida. Fora dos KPIs (total/concluidos/em separacao) de proposito.
+    cancel_filter = [
+        func.date(models.Order.imported_at) >= start,
+        func.date(models.Order.imported_at) <= end,
+        models.Order.status == models.OrderStatus.CANCELLED,
+    ]
+    if seller_id:
+        cancel_filter.append(models.Order.seller_id == seller_id)
+    cancelled_orders = db.query(models.Order).filter(*cancel_filter).all()
+    if cancelled_orders:
+        active_keys = set(
+            db.query(models.Order.seller_id, models.Order.nf_number).filter(
+                models.Order.nf_number.in_({o.nf_number for o in cancelled_orders}),
+                models.Order.seller_id.in_({o.seller_id for o in cancelled_orders}),
+                models.Order.status.notin_([models.OrderStatus.CANCELLED, models.OrderStatus.INACTIVE]),
+            ).all()
+        )
+        cancelled_orders = [o for o in cancelled_orders if (o.seller_id, o.nf_number) not in active_keys]
+        if cancelled_orders:
+            recent_orders = sorted(
+                recent_orders + cancelled_orders,
+                key=lambda o: (o.imported_at or datetime.min, o.id), reverse=True,
+            )
+
     # items_count em consulta agrupada — 1 query pro lote inteiro, não 1 lazy-load
     # de `order.items` por pedido (o mesmo N+1 já corrigido em 01-02/08/2026 no
     # dashboard master; sem isso, tirar o limit(500) tornaria a tela pesada pra
@@ -774,7 +800,7 @@ def seller_dashboard(
     items_count_map = dict(
         db.query(models.OrderItem.order_id, func.count(models.OrderItem.id))
         .join(models.Order, models.Order.id == models.OrderItem.order_id)
-        .filter(*base_filter)
+        .filter(models.Order.id.in_([o.id for o in recent_orders]))
         .group_by(models.OrderItem.order_id)
         .all()
     )
